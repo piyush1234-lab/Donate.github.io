@@ -1,5 +1,31 @@
-/*======== GLOBAL API CONFIG ========*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec"; 
+/*======== GLOBAL API CONFIG & SHARED HELPERS ========*/
+const {
+    API_URL,
+    escapeHtml,
+    escapeAttr,
+    safeJsonParse,
+    initFloatingHearts
+} = window.GiftBloom;
+
+let liveSiteSettings = {
+    maintenanceMode: false,
+    allowSignup: true,
+    allowDonation: true,
+    maintenanceMessage: "We are upgrading GiftBloom to make gifting even better. Please check back shortly!"
+};
+
+function findUserById(id) {
+    return users.find(u => String(u.userId || u.id || "") === String(id || ""));
+}
+function findCampaignById(id) {
+    return campaigns.find(c => String(c.campaignId || "") === String(id || ""));
+}
+function findDonationById(id) {
+    return donations.find(d => String(d.id || "") === String(id || ""));
+}
+function findReportById(id) {
+    return reports.find(r => String(r.reportId || "") === String(id || ""));
+}
 
 function getAdminToken() {
     return localStorage.getItem("adminToken") || sessionStorage.getItem("adminToken") || "";
@@ -79,6 +105,10 @@ async function loadAllAdminData() {
    
     if (result.status === "Success") {
         currentAdmin = result.data.currentAdmin || null;
+        if (result.data.siteSettings) {
+            liveSiteSettings = { ...liveSiteSettings, ...result.data.siteSettings };
+            if (typeof syncSettingsUI === "function") syncSettingsUI();
+        }
         users = result.data.users || [];
         campaigns = result.data.campaigns || [];
         donations = result.data.donations || [];
@@ -194,8 +224,8 @@ document.getElementById("submitAdminPwdChange")?.addEventListener("click", async
         alert("Please fill in all password fields.");
         return;
     }
-    if (newPassword.length < 6) {
-        alert("New password must be at least 6 characters.");
+    if (newPassword.length < 8) {
+        alert("New password must be at least 8 characters.");
         return;
     }
     if (newPassword !== confirmPassword) {
@@ -348,20 +378,20 @@ window.onclick = function(e) {
 /*=====================================
         HIDE / DELETE CAMPAIGN
 =====================================*/
-async function hideCampaign(index) {
-    if (!campaigns[index]) return;
-    
-    const campaign = campaigns[index];
+async function hideCampaign(campaignId) {
+    const campaign = findCampaignById(campaignId);
+    if (!campaign) return;
+
     const newStatus = campaign.status === "Hidden" ? "Active" : "Hidden";
-    
-    const response = await fetchAPI("updateCampaignStatus", { 
+
+    const response = await fetchAPI("updateCampaignStatus", {
         campaignId: campaign.campaignId,
         status: newStatus,
         token: getAdminToken()
     });
 
     if (response.status === "Success") {
-        campaigns[index].status = newStatus;
+        campaign.status = newStatus;
         alert(newStatus === "Hidden" ? "🙈 Campaign Hidden!" : "👁 Campaign Unhidden!");
         loadCampaigns();
     } else {
@@ -369,60 +399,62 @@ async function hideCampaign(index) {
     }
 }
 
-async function deleteCampaign(index) {
-    if (!campaigns[index]) return;
+async function deleteCampaign(campaignId) {
+    const campaign = findCampaignById(campaignId);
+    if (!campaign) return;
     if (!confirm("Are you sure you want to delete this campaign and all its associated records?")) return;
 
-    const campaignId = campaigns[index].campaignId;
-    
     const response = await fetchAPI("deleteCampaign", {
-        campaignId: campaignId,
+        campaignId: campaign.campaignId,
         token: getAdminToken()
     });
 
     if (response.status === "Success") {
-        campaigns.splice(index, 1);
-        donations = donations.filter(d => (d.campaignId || d.campaign) !== campaignId);
-        reports = reports.filter(r => r.campaignId !== campaignId);
-        notifications = notifications.filter(n => n.campaignId !== campaignId);
+        campaigns = campaigns.filter(c => String(c.campaignId || "") !== String(campaign.campaignId));
+        donations = donations.filter(d => String(d.campaignId || d.campaign || "") !== String(campaign.campaignId));
+        reports = reports.filter(r => String(r.campaignId || "") !== String(campaign.campaignId));
+        notifications = notifications.filter(n => String(n.campaignId || "") !== String(campaign.campaignId));
 
         refreshDashboard();
         alert("Campaign and associated records deleted.");
+        return true;
     } else {
         alert("Error: " + response.message);
+        return false;
     }
 }
 
 /*=====================================
         USER ACTIONS (EMAIL / SUSPEND / DELETE)
 =====================================*/
-function emailUser(index) {
-    const user = users[index];
+function emailUser(userId) {
+    const user = findUserById(userId);
     if (!user) return;
     document.getElementById("emailReceiver").value = "single";
     document.getElementById("receiverId").value = user.email;
     document.getElementById("emailSection")?.scrollIntoView({ behavior: "smooth" });
 }
 
-async function toggleUserSuspension(index) {
-    if (!users[index]) return;
-    const userId = users[index].userId || users[index].id;
-    const newStatus = users[index].status === "Suspended" ? "Active" : "Suspended";
+async function toggleUserSuspension(userId) {
+    const user = findUserById(userId);
+    if (!user) return;
+    const resolvedId = user.userId || user.id;
+    const newStatus = user.status === "Suspended" ? "Active" : "Suspended";
     const confirmMsg = newStatus === "Suspended"
         ? "Suspend this user? Their campaigns will be hidden from public view."
         : "Reactivate this user? Their campaigns stay hidden until manually restored.";
     if (!confirm(confirmMsg)) return;
 
     const response = await fetchAPI("updateUserStatus", {
-        userId: userId,
+        userId: resolvedId,
         status: newStatus,
         token: getAdminToken()
     });
     if (response && response.status === "Success") {
-        users[index].status = newStatus;
+        user.status = newStatus;
         if (newStatus === "Suspended") {
             campaigns.forEach(c => {
-                if (c.ownerId === userId && c.status !== "Blocked" && c.status !== "Completed") {
+                if (c.ownerId === resolvedId && c.status !== "Blocked" && c.status !== "Completed") {
                     c.status = "Hidden";
                 }
             });
@@ -435,11 +467,11 @@ async function toggleUserSuspension(index) {
     }
 }
 
-async function deleteUser(index) {
-    if (!users[index]) return;
+async function deleteUser(userId) {
+    const userToDelete = findUserById(userId);
+    if (!userToDelete) return;
     if (!confirm("Delete this user permanently along with all their campaigns, images, expenses, and donations?")) return;
 
-    const userToDelete = users[index];
     const targetUserId = userToDelete.userId || userToDelete.id;
 
     const response = await fetchAPI("deleteUser", {
@@ -498,37 +530,36 @@ function loadCampaigns() {
 
     paginated.forEach(obj => {
         const campaign = obj.data;
-        const index = obj.originalIndex;
-        
+        const cid = campaign.campaignId || "";
         const raised = Number(campaign.raised || 0);
-        const goal = Number(campaign.goal || campaign.target || 0); 
+        const goal = Number(campaign.goal || campaign.target || 0);
         const status = campaign.status || "Active";
-
         const campaignOwner = campaign.ownerId || campaign.creator || "-";
         const hideBtnText = status === "Hidden" ? "👁 Show" : "🙈 Hide";
+        const isApproved = campaign.adminStatus === "Approved" || campaign.verified === true || campaign.adminApproved === true;
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${campaign.campaignId || "-"}</td>
-            <td>${campaign.giftName || campaign.gift || "-"}</td>
-            <td>${campaignOwner}</td>
+            <td>${escapeHtml(cid || "-")}</td>
+            <td>${escapeHtml(campaign.giftName || campaign.gift || "-")}</td>
+            <td>${escapeHtml(campaignOwner)}</td>
             <td>₹${raised}</td>
             <td>₹${goal}</td>
-            <td><span class="status ${status.toLowerCase()}">${status}</span></td>
+            <td><span class="status ${escapeAttr(status.toLowerCase())}">${escapeHtml(status)}</span></td>
             <td>
                 <div class="table-actions">
-                    <button onclick="viewCampaign(${index})">👁 View</button>
-                    <button onclick="window.location.href='campaigns.html?id=${campaign.campaignId}'">📄 Details</button>
-                    <button onclick="hideCampaign(${index})">${hideBtnText}</button>
-                    ${(campaign.adminStatus === 'Approved' || campaign.verified === true || campaign.adminApproved === true)
-                        ? `<button onclick="toggleApproveCampaign('${campaign.campaignId}', true)" style="background: #ff9800;">❌ Unapprove</button>`
-                        : `<button onclick="toggleApproveCampaign('${campaign.campaignId}', false)" style="background: #28a745;">✅ Approve</button>`
+                    <button type="button" data-camp-action="view" data-id="${escapeAttr(cid)}">👁 View</button>
+                    <button type="button" data-camp-action="details" data-id="${escapeAttr(cid)}">📄 Details</button>
+                    <button type="button" data-camp-action="hide" data-id="${escapeAttr(cid)}">${hideBtnText}</button>
+                    ${isApproved
+                        ? `<button type="button" data-camp-action="unapprove" data-id="${escapeAttr(cid)}" style="background: #ff9800;">❌ Unapprove</button>`
+                        : `<button type="button" data-camp-action="approve" data-id="${escapeAttr(cid)}" style="background: #28a745;">✅ Approve</button>`
                     }
-                    ${campaign.status === 'Blocked' 
-                        ? `<button onclick="unblockCampaign('${campaign.campaignId}')">🔓 Unblock</button>` 
-                        : `<button onclick="blockCampaignPrompt('${campaign.campaignId}')">🚫 Block</button>`
+                    ${status === "Blocked"
+                        ? `<button type="button" data-camp-action="unblock" data-id="${escapeAttr(cid)}">🔓 Unblock</button>`
+                        : `<button type="button" data-camp-action="block" data-id="${escapeAttr(cid)}">🚫 Block</button>`
                     }
-                    <button onclick="deleteCampaign(${index})">🗑 Delete</button>
+                    <button type="button" data-camp-action="delete" data-id="${escapeAttr(cid)}">🗑 Delete</button>
                 </div>
             </td>
         `;
@@ -538,6 +569,22 @@ function loadCampaigns() {
     const pageInfo = document.getElementById("campaignPageInfo");
     if (pageInfo) pageInfo.innerText = `Page ${pageState.campaigns} of ${totalPages}`;
 }
+
+document.getElementById("campaignTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-camp-action]");
+    if (!btn) return;
+    const action = btn.dataset.campAction;
+    const cid = btn.dataset.id || "";
+    if (!cid) return;
+    if (action === "view") viewCampaign(cid);
+    else if (action === "details") window.location.href = "campaigns.html?id=" + encodeURIComponent(cid);
+    else if (action === "hide") hideCampaign(cid);
+    else if (action === "approve") toggleApproveCampaign(cid, false);
+    else if (action === "unapprove") toggleApproveCampaign(cid, true);
+    else if (action === "block") blockCampaignPrompt(cid);
+    else if (action === "unblock") unblockCampaign(cid);
+    else if (action === "delete") deleteCampaign(cid);
+});
 
 async function toggleApproveCampaign(campaignId, isApproved) {
     const actionText = isApproved ? "unapprove" : "approve";
@@ -602,8 +649,8 @@ async function unblockCampaign(campaignId) {
     }
 }
 
-function viewCampaign(index) {
-    const campaign = campaigns[index];
+function viewCampaign(campaignId) {
+    const campaign = findCampaignById(campaignId);
     if (!campaign) return;
 
     document.getElementById("campaignPopupId").innerText = campaign.campaignId || "-";
@@ -613,7 +660,8 @@ function viewCampaign(index) {
     document.getElementById("campaignPopupRaised").innerText = "₹" + (campaign.raised || 0);
     document.getElementById("campaignPopupGoal").innerText = "₹" + (campaign.goal || campaign.target || 0);
     document.getElementById("campaignPopupDate").innerText = formatForDashboard(campaign.createdDate || campaign.date);
-    document.getElementById("campaignPopupStatus").innerText = campaign.status || "Active";
+    document.getElementById("campaignPopupStatus").innerText =
+        (campaign.status || "Active") + (campaign.blockReason ? ` (${campaign.blockReason})` : "");
 
     const approveBtn = document.getElementById("approveCampaign");
     if (approveBtn) {
@@ -631,7 +679,7 @@ function viewCampaign(index) {
     if (hideBtn) {
         hideBtn.innerHTML = campaign.status === "Hidden" ? "👁 Show" : "🙈 Hide";
         hideBtn.onclick = function() {
-            hideCampaign(index);
+            hideCampaign(campaign.campaignId);
             document.getElementById("campaignPopup")?.classList.add("hidden");
         };
     }
@@ -639,7 +687,7 @@ function viewCampaign(index) {
     const deleteCampBtn = document.getElementById("deleteCampaignBtn");
     if (deleteCampBtn) {
         deleteCampBtn.onclick = function() {
-            deleteCampaign(index);
+            deleteCampaign(campaign.campaignId);
             document.getElementById("campaignPopup")?.classList.add("hidden");
         };
     }
@@ -654,8 +702,8 @@ document.getElementById("campaignLimit")?.addEventListener("change", () => { pag
 /*=====================================
         VIEW / VERIFY / REJECT DONATION
 =====================================*/
-function viewDonation(index) {
-    const d = donations[index];
+function viewDonation(donationId) {
+    const d = findDonationById(donationId);
     if (!d) return;
     const currentStatus = d.status || "Pending";
     const campaign = campaigns.find(c => c.campaignId === (d.campaignId || d.campaign));
@@ -683,11 +731,11 @@ function viewDonation(index) {
             `;
 
             document.getElementById("approveDonation").onclick = function() {
-                verifyDonation(index);
+                verifyDonation(d.id);
                 document.getElementById("donationPopup")?.classList.add("hidden");
             };
             document.getElementById("rejectDonationBtn").onclick = function() {
-                rejectDonation(index);
+                rejectDonation(d.id);
                 document.getElementById("donationPopup")?.classList.add("hidden");
             };
         } else {
@@ -697,7 +745,7 @@ function viewDonation(index) {
 
             buttonContainer.innerHTML = `
                 <div style="flex: 1; padding: 15px; border-radius: 16px; font-weight: 600; text-align: center; color: ${statusColor}; background: ${statusBg}; display: flex; align-items: center; justify-content: center;">
-                    ${icon} Payment ${currentStatus}
+                    ${icon} Payment ${escapeHtml(currentStatus)}
                 </div>
                 <button id="mailDonor">📧 Email Donor</button>
             `;
@@ -706,7 +754,7 @@ function viewDonation(index) {
         document.getElementById("mailDonor").onclick = function() {
             document.getElementById("donationPopup")?.classList.add("hidden");
             document.getElementById("emailReceiver").value = "donor";
-            document.getElementById("receiverId").value = d.email || d.id || ""; 
+            document.getElementById("receiverId").value = d.email || d.id || "";
             document.getElementById("emailSection")?.scrollIntoView({ behavior: "smooth" });
         };
     }
@@ -714,30 +762,33 @@ function viewDonation(index) {
     document.getElementById("donationPopup")?.classList.remove("hidden");
 }
 
-async function verifyDonation(index) {
-    const donation = donations[index];
+async function verifyDonation(donationId) {
+    const donation = findDonationById(donationId);
     if (!donation) return;
     if (donation.status === "Verified") {
         alert("Already verified.");
         return;
     }
 
-    const transactionId = "GBTX" + Date.now().toString().slice(-8);
+    const transactionId = donation.transactionId || ("GBTX" + Date.now().toString().slice(-8));
 
     const response = await fetchAPI("verifyDonation", {
         donationId: donation.id,
         campaignId: donation.campaignId || donation.campaign,
-        transactionId: transactionId,
+        customTxnId: transactionId,
         amount: donation.amount,
         token: getAdminToken()
     });
-    
+
     if (response.status === "Success") {
+        const finalTxn = (response.data && response.data.transactionId) || transactionId;
         donation.status = "Verified";
-        donation.transactionId = transactionId;
-        donation.adminNotes = "TxnID: " + transactionId;
-        
-        const campaign = campaigns.find(c => (c.campaignId || "") === (donation.campaignId || donation.campaign));
+        donation.transactionId = finalTxn;
+        donation.adminNotes = finalTxn;
+        donation.verifiedBy = (response.data && response.data.verifiedBy) || getAdminRole();
+        donation.verifiedDate = (response.data && response.data.verifiedDate) || new Date().toLocaleString();
+
+        const campaign = findCampaignById(donation.campaignId || donation.campaign);
         if (campaign) {
             campaign.raised = Number(campaign.raised || 0) + Number(donation.amount || 0);
         }
@@ -747,26 +798,30 @@ async function verifyDonation(index) {
         loadCampaigns();
         loadPaymentHistory();
 
-        alert("✅ Donation Verified Successfully\n\nTransaction ID : " + transactionId);
+        alert("✅ Donation Verified Successfully\n\nTransaction ID : " + finalTxn);
     } else {
         alert("Error: " + response.message);
     }
 }
 
-async function rejectDonation(index) {
-    if (!donations[index]) return;
-    if (!confirm("Reject donation?")) return;
-
-    const donation = donations[index];
+async function rejectDonation(donationId) {
+    const donation = findDonationById(donationId);
+    if (!donation) return;
+    const reason = prompt("Reason for rejecting this donation (Optional):");
+    if (reason === null) return;
 
     const response = await fetchAPI("rejectDonation", {
         donationId: donation.id,
+        reason: reason || "No reason provided",
         token: getAdminToken()
     });
 
     if (response.status === "Success") {
-        donations[index].status = "Rejected";
-        
+        donation.status = "Rejected";
+        donation.reason = reason || "No reason provided";
+        donation.verifiedBy = getAdminRole();
+        donation.verifiedDate = new Date().toLocaleString();
+
         loadDonations();
         loadDashboard();
         loadPaymentHistory();
@@ -789,8 +844,7 @@ function loadReports() {
     const filterVal = document.getElementById("reportFilter")?.value.toLowerCase() || "all";
     const limit = parseInt(document.getElementById("reportLimit")?.value || "5");
 
-    let filtered = reports.map((r, i) => ({ data: r, originalIndex: i })).filter(obj => {
-        const r = obj.data;
+    let filtered = reports.filter(r => {
         const text = JSON.stringify(r).toLowerCase();
         const matchesSearch = text.includes(term);
 
@@ -810,24 +864,23 @@ function loadReports() {
     const start = (pageState.reports - 1) * limit;
     const paginated = filtered.slice(start, start + limit);
 
-    paginated.forEach(obj => {
-        const report = obj.data;
-        const index = obj.originalIndex; 
+    paginated.forEach(report => {
+        const rid = report.reportId || "";
         const statusText = report.status || "Pending";
-        
+
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${report.reportId || "-"}</td>
-            <td>${report.type || "Campaign"}</td>
-            <td>${report.reportedBy || "-"}</td>
-            <td>${report.campaignId || "-"}</td>
-            <td>${report.reason || "-"}</td>
-            <td><span class="status ${statusText.toLowerCase()}">${statusText}</span></td>
+            <td>${escapeHtml(rid || "-")}</td>
+            <td>${escapeHtml(report.type || "Campaign")}</td>
+            <td>${escapeHtml(report.reportedBy || "-")}</td>
+            <td>${escapeHtml(report.campaignId || "-")}</td>
+            <td>${escapeHtml(report.reason || "-")}</td>
+            <td><span class="status ${escapeAttr(statusText.toLowerCase())}">${escapeHtml(statusText)}</span></td>
             <td>
                 <div class="table-actions">
-                    <button onclick="viewReport(${index})">👁 View</button>
-                    <button onclick="resolveReport(${index})">✅ Resolve</button>
-                    <button onclick="deleteReport(${index})">🗑 Delete</button>
+                    <button type="button" data-rep-action="view" data-id="${escapeAttr(rid)}">👁 View</button>
+                    <button type="button" data-rep-action="resolve" data-id="${escapeAttr(rid)}">✅ Resolve</button>
+                    <button type="button" data-rep-action="delete" data-id="${escapeAttr(rid)}">🗑 Delete</button>
                 </div>
             </td>
         `;
@@ -838,12 +891,23 @@ function loadReports() {
     if (pageInfo) pageInfo.innerText = `Page ${pageState.reports} of ${totalPages}`;
 }
 
+document.getElementById("reportTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-rep-action]");
+    if (!btn) return;
+    const action = btn.dataset.repAction;
+    const rid = btn.dataset.id || "";
+    if (!rid) return;
+    if (action === "view") viewReport(rid);
+    else if (action === "resolve") resolveReport(rid);
+    else if (action === "delete") deleteReport(rid);
+});
+
 document.getElementById("reportSearch")?.addEventListener("input", () => { pageState.reports = 1; loadReports(); });
 document.getElementById("reportFilter")?.addEventListener("change", () => { pageState.reports = 1; loadReports(); });
 document.getElementById("reportLimit")?.addEventListener("change", () => { pageState.reports = 1; loadReports(); });
 
-function viewReport(index) {
-    const report = reports[index];
+function viewReport(reportId) {
+    const report = findReportById(reportId);
     if (!report) return;
 
     document.getElementById("popupReportId").innerText = report.reportId || "-";
@@ -855,9 +919,9 @@ function viewReport(index) {
     document.getElementById("popupReportStatus").innerText = report.status || "Pending";
     document.getElementById("adminNotes").value = report.adminNotes || "";
 
-    document.getElementById("resolveBtn").onclick = function() {
+    document.getElementById("resolveBtn").onclick = async function() {
         report.adminNotes = document.getElementById("adminNotes").value;
-        resolveReport(index);
+        await resolveReport(report.reportId);
         document.getElementById("reportPopup")?.classList.add("hidden");
     };
 
@@ -889,24 +953,22 @@ function viewReport(index) {
         }
     };
 
-    document.getElementById("removeCampaign").onclick = function() {
+    document.getElementById("removeCampaign").onclick = async function() {
         const campId = report.campaignId;
-        if (confirm("Are you sure you want to permanently delete Campaign " + campId + "?")) {
-            const campIndex = campaigns.findIndex(c => c.campaignId === campId);
-            if (campIndex !== -1) {
-                deleteCampaign(campIndex);
-            }
-            report.adminNotes = "Campaign deleted by Admin. " + document.getElementById("adminNotes").value;
-            resolveReport(index);
-            document.getElementById("reportPopup")?.classList.add("hidden");
+        if (findCampaignById(campId)) {
+            const deleted = await deleteCampaign(campId);
+            if (!deleted) return;
         }
+        report.adminNotes = "Campaign deleted by Admin. " + document.getElementById("adminNotes").value;
+        await resolveReport(report.reportId);
+        document.getElementById("reportPopup")?.classList.add("hidden");
     };
 
     document.getElementById("reportPopup")?.classList.remove("hidden");
 }
 
-async function resolveReport(index) {
-    const report = reports[index];
+async function resolveReport(reportId) {
+    const report = findReportById(reportId);
     if (!report) return;
     if (report.status === "Resolved") {
         alert("This report is already resolved!");
@@ -929,10 +991,10 @@ async function resolveReport(index) {
     }
 }
 
-async function deleteReport(index) {
-    if (!reports[index]) return;
+async function deleteReport(reportId) {
+    const report = findReportById(reportId);
+    if (!report) return;
     if (!confirm("Delete this report permanently?")) return;
-    const report = reports[index];
 
     const response = await fetchAPI("deleteReport", {
         reportId: report.reportId,
@@ -940,7 +1002,7 @@ async function deleteReport(index) {
     });
 
     if (response && response.status === "Success") {
-        reports.splice(index, 1);
+        reports = reports.filter(r => String(r.reportId || "") !== String(report.reportId));
         loadReports();
     } else {
         alert("❌ " + (response?.message || "Failed to delete report."));
@@ -1111,47 +1173,67 @@ function loadEmailHistory() {
     emailHistory.slice().reverse().forEach(email => {
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${formatForDashboard(email.date)}</td>
-            <td>${email.receiver}</td>
-            <td>${email.subject}</td>
-            <td><span class="status active">${email.status}</span></td>
+            <td>${escapeHtml(formatForDashboard(email.date))}</td>
+            <td>${escapeHtml(email.receiver || "-")}</td>
+            <td>${escapeHtml(email.subject || "-")}</td>
+            <td><span class="status active">${escapeHtml(email.status || "Sent")}</span></td>
         `;
         table.appendChild(tr);
     });
 }
 
 /*=====================================
-        ADMIN SETTINGS & DANGER ZONE
+        ADMIN SETTINGS & DANGER ZONE (BACKEND PERSISTED)
 =====================================*/
-const adminSettings = JSON.parse(localStorage.getItem("adminSettings")) || {
-    allowSignup: true,
-    allowDonation: true,
-    allowCampaign: true,
-    maintenance: false,
-    autoVerify: false,
-    minimumAge: 14,
-    minimumDonation: 10
+const adminSettings = safeJsonParse(localStorage.getItem("adminSettings"), {}) || {
+    currency: "₹ INR",
+    language: "English"
 };
 
-const maintenanceBtn = document.getElementById("maintenanceModeBtn");
-if (maintenanceBtn) {
-    if (adminSettings.maintenance) {
-        maintenanceBtn.innerHTML = "🔴 Disable Maintenance Mode";
-        maintenanceBtn.style.background = "#e53935";
-    }
+function syncSettingsUI() {
+    const maintenanceBtn = document.getElementById("maintenanceModeBtn");
+    const allowSignupEl = document.getElementById("allowSignupToggle");
+    const allowDonationEl = document.getElementById("allowDonationToggle");
+    const maintMsgEl = document.getElementById("maintenanceMessageInput");
 
-    maintenanceBtn.onclick = function() {
-        adminSettings.maintenance = !adminSettings.maintenance;
-        localStorage.setItem("adminSettings", JSON.stringify(adminSettings));
-        
-        if (adminSettings.maintenance) {
+    if (allowSignupEl) allowSignupEl.checked = liveSiteSettings.allowSignup !== false;
+    if (allowDonationEl) allowDonationEl.checked = liveSiteSettings.allowDonation !== false;
+    if (maintMsgEl) maintMsgEl.value = liveSiteSettings.maintenanceMessage || "";
+
+    if (maintenanceBtn) {
+        if (liveSiteSettings.maintenanceMode) {
             maintenanceBtn.innerHTML = "🔴 Disable Maintenance Mode";
             maintenanceBtn.style.background = "#e53935";
-            alert("⚠ Maintenance Mode ENABLED. Users are now blocked from the frontend.");
         } else {
             maintenanceBtn.innerHTML = "🛠 Enable Maintenance Mode";
             maintenanceBtn.style.background = "#ff4d8d";
-            alert("✅ Maintenance Mode DISABLED. Site is live again.");
+        }
+    }
+}
+
+syncSettingsUI();
+
+const maintenanceBtn = document.getElementById("maintenanceModeBtn");
+if (maintenanceBtn) {
+    maintenanceBtn.onclick = async function() {
+        const nextVal = !liveSiteSettings.maintenanceMode;
+        maintenanceBtn.disabled = true;
+        const msgVal = (document.getElementById("maintenanceMessageInput")?.value || "").trim() || liveSiteSettings.maintenanceMessage;
+        const res = await fetchAPI("updateSiteSettings", {
+            token: getAdminToken(),
+            maintenanceMode: nextVal,
+            maintenanceMessage: msgVal
+        });
+        maintenanceBtn.disabled = false;
+        if (res && res.status === "Success") {
+            liveSiteSettings = { ...liveSiteSettings, ...(res.data || { maintenanceMode: nextVal }) };
+            try { sessionStorage.removeItem("gb_site_settings_v1"); } catch (e) {}
+            syncSettingsUI();
+            alert(liveSiteSettings.maintenanceMode
+                ? "⚠ Maintenance Mode ENABLED on live server. Visitors are now blocked."
+                : "✅ Maintenance Mode DISABLED. Site is live again.");
+        } else {
+            alert("❌ " + ((res && res.message) || "Failed to update maintenance mode."));
         }
     };
 }
@@ -1171,11 +1253,29 @@ document.getElementById("deleteAllNotifications")?.addEventListener("click", asy
     }
 });
 
-document.getElementById("saveSystemSettings")?.addEventListener("click", () => {
+document.getElementById("saveSystemSettings")?.addEventListener("click", async () => {
     adminSettings.currency = document.getElementById("defaultCurrency")?.value || "₹ INR";
     adminSettings.language = document.getElementById("defaultLanguage")?.value || "English";
     localStorage.setItem("adminSettings", JSON.stringify(adminSettings));
-    alert("✅ System settings saved.");
+
+    const allowSignup = document.getElementById("allowSignupToggle")?.checked !== false;
+    const allowDonation = document.getElementById("allowDonationToggle")?.checked !== false;
+    const maintenanceMessage = (document.getElementById("maintenanceMessageInput")?.value || "").trim();
+
+    const res = await fetchAPI("updateSiteSettings", {
+        token: getAdminToken(),
+        allowSignup,
+        allowDonation,
+        maintenanceMessage
+    });
+    if (res && res.status === "Success") {
+        liveSiteSettings = { ...liveSiteSettings, ...(res.data || {}) };
+        try { sessionStorage.removeItem("gb_site_settings_v1"); } catch (e) {}
+        syncSettingsUI();
+        alert("✅ System settings saved to database.");
+    } else {
+        alert("❌ " + ((res && res.message) || "Failed to save system settings."));
+    }
 });
 
 document.getElementById("saveEmailSettings")?.addEventListener("click", () => {
@@ -1185,19 +1285,7 @@ document.getElementById("saveEmailSettings")?.addEventListener("click", () => {
 /*=====================================
         FLOATING HEARTS & ANIMATION
 =====================================*/
-const hearts = document.querySelector(".hearts");
-if (hearts) {
-    for (let i = 0; i < 18; i++) {
-        const heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.fontSize = (12 + Math.random() * 18) + "px";
-        heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-        heart.style.animationDelay = (Math.random() * 5) + "s";
-        hearts.appendChild(heart);
-    }
-}
+initFloatingHearts(18);
 
 const cards = document.querySelectorAll(".glass,.section,.stat-card");
 const observer = new IntersectionObserver(entries => {
@@ -1268,10 +1356,10 @@ function getPaymentHistoryData() {
                 donorId: d.userId || "-",
                 donorName: d.name || "-",
                 donorEmail: d.email || "-",
-                amount: d.amount || 0,
+                amount: Number(d.amount) || 0,
                 status: d.status,
-                verifiedBy: d.status === "Verified" ? "Admin" : "-",
-                date: d.date
+                verifiedBy: d.verifiedBy || (d.status === "Verified" ? "Admin" : "-"),
+                date: d.verifiedDate || d.date
             };
         });
 }
@@ -1287,10 +1375,10 @@ function loadPaymentHistory() {
 
     const allPayments = getPaymentHistoryData();
 
-    let filtered = allPayments.map((p, i) => ({ data: p, originalIndex: i })).filter(obj => {
-        const text = JSON.stringify(obj.data).toLowerCase();
+    let filtered = allPayments.filter(p => {
+        const text = JSON.stringify(p).toLowerCase();
         const matchesSearch = text.includes(term);
-        const matchesFilter = filterStatus === "all" || (obj.data.status || "").toLowerCase().includes(filterStatus);
+        const matchesFilter = filterStatus === "all" || (p.status || "").toLowerCase().includes(filterStatus);
         return matchesSearch && matchesFilter;
     });
 
@@ -1308,23 +1396,22 @@ function loadPaymentHistory() {
     const start = (pageState.payments - 1) * limit;
     const paginated = filtered.slice(start, start + limit);
 
-    paginated.forEach(obj => {
-        const payment = obj.data;
-        const index = obj.originalIndex;
+    paginated.forEach(payment => {
+        const pid = payment.donationId || "";
         paymentHistoryTable.innerHTML += `
         <tr>
-            <td>${payment.transactionId || "-"}</td>
-            <td>${payment.donationId}</td>
-            <td>${payment.campaignId}</td>
-            <td>${payment.ownerId}</td>
-            <td>${payment.donorId}</td>
+            <td>${escapeHtml(payment.transactionId || "-")}</td>
+            <td>${escapeHtml(pid)}</td>
+            <td>${escapeHtml(payment.campaignId)}</td>
+            <td>${escapeHtml(payment.ownerId)}</td>
+            <td>${escapeHtml(payment.donorId)}</td>
             <td>₹${payment.amount}</td>
-            <td><span class="status ${payment.status.toLowerCase()}">${payment.status}</span></td>
-            <td class="date-cell">${formatForDashboard(payment.date)}</td>
-            <td>${payment.verifiedBy || "-"}</td>
+            <td><span class="status ${escapeAttr(String(payment.status || "").toLowerCase())}">${escapeHtml(payment.status)}</span></td>
+            <td class="date-cell">${escapeHtml(formatForDashboard(payment.date))}</td>
+            <td>${escapeHtml(payment.verifiedBy || "-")}</td>
             <td>
                 <div class="table-actions">
-                    <button onclick="viewPayment(${index})">👁 View</button>
+                    <button type="button" data-payhist-id="${escapeAttr(pid)}">👁 View</button>
                 </div>
             </td>
         </tr>`;
@@ -1334,12 +1421,18 @@ function loadPaymentHistory() {
     if (info) info.innerText = `Page ${pageState.payments} of ${totalPages}`;
 }
 
+document.getElementById("paymentHistoryTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-payhist-id]");
+    if (!btn) return;
+    viewPayment(btn.dataset.payhistId);
+});
+
 document.getElementById("paymentHistorySearch")?.addEventListener("input", () => { pageState.payments = 1; loadPaymentHistory(); });
 document.getElementById("paymentHistoryFilter")?.addEventListener("change", () => { pageState.payments = 1; loadPaymentHistory(); });
 document.getElementById("paymentLimit")?.addEventListener("change", () => { pageState.payments = 1; loadPaymentHistory(); });
 
-function viewPayment(index) {
-    const payment = getPaymentHistoryData()[index];
+function viewPayment(donationId) {
+    const payment = getPaymentHistoryData().find(p => String(p.donationId || "") === String(donationId || ""));
     if (!payment) return;
 
     alert(
@@ -1478,9 +1571,9 @@ function loadNotifications() {
         const notif = obj.data;
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${formatForDashboard(notif.date)}</td>
-            <td><b>${notif.title || "-"}</b></td>
-            <td>${notif.message || "-"}</td>
+            <td>${escapeHtml(formatForDashboard(notif.date))}</td>
+            <td><b>${escapeHtml(notif.title || "-")}</b></td>
+            <td>${escapeHtml(notif.message || "-")}</td>
         `;
         table.appendChild(tr);
     });
@@ -1527,41 +1620,43 @@ function loadUsers() {
     const start = (pageState.users - 1) * limit;
     const paginated = filtered.slice(start, start + limit);
 
+    const viewerIsOwner = getAdminRole() === "Owner";
+
     paginated.forEach(obj => {
         const user = obj.data;
-        const index = obj.originalIndex; 
-        
         const uId = user.userId || user.id || "Unknown";
         const uName = user.name || user.fullName || "Unknown";
 
         const campaignCount = campaigns.filter(c => c.ownerId === uId || c.ownerId === user.email).length;
         const donationCount = donations.filter(d => d.userId === uId || (d.email && user.email && d.email.toLowerCase() === user.email.toLowerCase())).length;
 
-        const alreadyPromoted = users.some(u => u.email.toLowerCase() === (user.email || "").toLowerCase() && (u.role === "Admin" || u.role === "Owner"));
+        const alreadyPromoted = users.some(u => (u.email || "").toLowerCase() === (user.email || "").toLowerCase() && (u.role === "Admin" || u.role === "Owner"));
 
-        const makeAdminCell = alreadyPromoted
-            ? `<button disabled title="Already has an admin account">✅ Is Admin</button>`
-            : `<button onclick="makeAdminPrompt(${index})" style="background:#6a4dff;">🛡 Make Admin</button>`;
+        const makeAdminCell = viewerIsOwner
+            ? (alreadyPromoted
+                ? `<button disabled title="Already has an admin account">✅ Is Admin</button>`
+                : `<button type="button" data-user-action="makeAdmin" data-id="${escapeAttr(uId)}" style="background:#6a4dff;">🛡 Make Admin</button>`)
+            : "";
 
         const suspendCell = user.status === "Suspended"
-            ? `<button onclick="toggleUserSuspension(${index})">✅ Activate</button>`
-            : `<button onclick="toggleUserSuspension(${index})">🚫 Suspend</button>`;
+            ? `<button type="button" data-user-action="suspend" data-id="${escapeAttr(uId)}">✅ Activate</button>`
+            : `<button type="button" data-user-action="suspend" data-id="${escapeAttr(uId)}">🚫 Suspend</button>`;
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${uId}</td>
-            <td>${uName}</td>
-            <td>${user.email || "-"}</td>
+            <td>${escapeHtml(uId)}</td>
+            <td>${escapeHtml(uName)}</td>
+            <td>${escapeHtml(user.email || "-")}</td>
             <td>${campaignCount}</td>
             <td>${donationCount}</td>
-            <td><span class="status ${user.status?.toLowerCase() || "active"}">${user.status || "Active"}</span></td>
+            <td><span class="status ${escapeAttr(user.status?.toLowerCase() || "active")}">${escapeHtml(user.status || "Active")}</span></td>
             <td>
                 <div class="table-actions">
-                    <button onclick="viewUser(${index})">👁 View</button>
-                    <button onclick="emailUser(${index})">📧 Email</button>
+                    <button type="button" data-user-action="view" data-id="${escapeAttr(uId)}">👁 View</button>
+                    <button type="button" data-user-action="email" data-id="${escapeAttr(uId)}">📧 Email</button>
                     ${makeAdminCell}
                     ${suspendCell}
-                    <button onclick="deleteUser(${index})">🗑 Delete</button>
+                    <button type="button" data-user-action="delete" data-id="${escapeAttr(uId)}">🗑 Delete</button>
                 </div>
             </td>
         `;
@@ -1572,25 +1667,39 @@ function loadUsers() {
     if (pageInfo) pageInfo.innerText = `Page ${pageState.users} of ${totalPages}`;
 }
 
+document.getElementById("userTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-user-action]");
+    if (!btn) return;
+    const action = btn.dataset.userAction;
+    const uid = btn.dataset.id || "";
+    if (!uid) return;
+    if (action === "view") viewUser(uid);
+    else if (action === "email") emailUser(uid);
+    else if (action === "makeAdmin") makeAdminPrompt(uid);
+    else if (action === "suspend") toggleUserSuspension(uid);
+    else if (action === "delete") deleteUser(uid);
+});
+
 function loadAdmins() {
     const adminTable = document.getElementById("adminTable");
     if (!adminTable) return;
     adminTable.innerHTML = "";
 
+    const viewerIsOwner = getAdminRole() === "Owner";
     const term = document.getElementById("adminSearch")?.value.toLowerCase() || "";
     const filterStatus = document.getElementById("adminFilter")?.value.toLowerCase() || "all";
     const limit = parseInt(document.getElementById("adminLimit")?.value || "5");
 
-    let filtered = users.map((u, i) => ({ data: u, originalIndex: i }))
-        .filter(obj => obj.data.role === "Admin" || obj.data.role === "Owner")
-        .filter(obj => {
-            const text = JSON.stringify(obj.data).toLowerCase();
+    let filtered = users
+        .filter(u => u.role === "Admin" || u.role === "Owner")
+        .filter(u => {
+            const text = JSON.stringify(u).toLowerCase();
             const matchesSearch = text.includes(term);
-            const matchesFilter = filterStatus === "all" || (obj.data.status || "active").toLowerCase().includes(filterStatus);
+            const matchesFilter = filterStatus === "all" || (u.status || "active").toLowerCase().includes(filterStatus);
             return matchesSearch && matchesFilter;
         });
 
-    filtered.sort((a, b) => (a.data.role === "Owner" ? -1 : b.data.role === "Owner" ? 1 : 0));
+    filtered.sort((a, b) => (a.role === "Owner" ? -1 : b.role === "Owner" ? 1 : 0));
 
     if (filtered.length === 0) {
         adminTable.innerHTML = `<tr><td colspan="6" style="text-align:center; padding:20px;">No admins found.</td></tr>`;
@@ -1606,35 +1715,35 @@ function loadAdmins() {
     const start = (pageState.admins - 1) * limit;
     const paginated = filtered.slice(start, start + limit);
 
-    paginated.forEach(obj => {
-        const user = obj.data;
-        const index = obj.originalIndex;
+    paginated.forEach(user => {
         const uId = user.userId || user.id || "Unknown";
         const uName = user.name || user.fullName || "Unknown";
         const isOwnerRow = user.role === "Owner";
 
         const actionCell = isOwnerRow
             ? `<span class="status active">👑 Owner</span>`
-            : `<button onclick="removeAdminPrompt(${index})" style="background:#e53935;">🔻 Remove Admin</button>`;
+            : (viewerIsOwner
+                ? `<button type="button" data-admin-action="removeAdmin" data-id="${escapeAttr(uId)}" style="background:#e53935;">🔻 Remove Admin</button>`
+                : "");
 
-        const suspendCell = isOwnerRow ? `` : (
+        const suspendCell = (!isOwnerRow && viewerIsOwner) ? (
             user.status === "Suspended"
-                ? `<button onclick="toggleUserSuspension(${index})">✅ Activate</button>`
-                : `<button onclick="toggleUserSuspension(${index})">🚫 Suspend</button>`
-        );
+                ? `<button type="button" data-admin-action="suspend" data-id="${escapeAttr(uId)}">✅ Activate</button>`
+                : `<button type="button" data-admin-action="suspend" data-id="${escapeAttr(uId)}">🚫 Suspend</button>`
+        ) : "";
 
         const tr = document.createElement("tr");
         if (isOwnerRow) tr.classList.add("pinned-row");
         tr.innerHTML = `
-            <td>${uId}</td>
-            <td>${uName}</td>
-            <td>${user.email || "-"}</td>
+            <td>${escapeHtml(uId)}</td>
+            <td>${escapeHtml(uName)}</td>
+            <td>${escapeHtml(user.email || "-")}</td>
             <td>${isOwnerRow ? "👑 Owner" : "🛡 Admin"}</td>
-            <td><span class="status ${user.status?.toLowerCase() || "active"}">${user.status || "Active"}</span></td>
+            <td><span class="status ${escapeAttr(user.status?.toLowerCase() || "active")}">${escapeHtml(user.status || "Active")}</span></td>
             <td>
                 <div class="table-actions">
-                    <button onclick="viewUser(${index})">👁 View</button>
-                    <button onclick="emailUser(${index})">📧 Email</button>
+                    <button type="button" data-admin-action="view" data-id="${escapeAttr(uId)}">👁 View</button>
+                    <button type="button" data-admin-action="email" data-id="${escapeAttr(uId)}">📧 Email</button>
                     ${actionCell}
                     ${suspendCell}
                 </div>
@@ -1647,11 +1756,23 @@ function loadAdmins() {
     if (pageInfo) pageInfo.innerText = `Page ${pageState.admins} of ${totalPages}`;
 }
 
+document.getElementById("adminTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-admin-action]");
+    if (!btn) return;
+    const action = btn.dataset.adminAction;
+    const uid = btn.dataset.id || "";
+    if (!uid) return;
+    if (action === "view") viewUser(uid);
+    else if (action === "email") emailUser(uid);
+    else if (action === "removeAdmin") removeAdminPrompt(uid);
+    else if (action === "suspend") toggleUserSuspension(uid);
+});
+
 /*=====================================
         VIEW USER POPUP (WITH WIRED BUTTONS)
 =====================================*/
-function viewUser(index) {
-    const user = users[index];
+function viewUser(userId) {
+    const user = findUserById(userId);
     if (!user) return;
 
     const uId = user.userId || user.id || "-";
@@ -1674,17 +1795,18 @@ function viewUser(index) {
     if (emailBtn) {
         emailBtn.onclick = () => {
             document.getElementById("userPopup")?.classList.add("hidden");
-            emailUser(index);
+            emailUser(uId);
         };
     }
 
     const suspendBtn = document.getElementById("popupSuspendBtn");
     if (suspendBtn) {
-        suspendBtn.style.display = role === "Owner" ? "none" : "inline-block";
+        const canSuspend = role === "Owner" ? false : (role === "Admin" ? getAdminRole() === "Owner" : true);
+        suspendBtn.style.display = canSuspend ? "inline-block" : "none";
         suspendBtn.innerText = user.status === "Suspended" ? "✅ Activate" : "🚫 Suspend";
         suspendBtn.onclick = () => {
             document.getElementById("userPopup")?.classList.add("hidden");
-            toggleUserSuspension(index);
+            toggleUserSuspension(uId);
         };
     }
 
@@ -1693,7 +1815,7 @@ function viewUser(index) {
         deleteBtn.style.display = isStaffRow ? "none" : "inline-block";
         deleteBtn.onclick = () => {
             document.getElementById("userPopup")?.classList.add("hidden");
-            deleteUser(index);
+            deleteUser(uId);
         };
     }
 
@@ -1705,15 +1827,19 @@ function viewUser(index) {
 =====================================*/
 let pendingMakeAdminUserId = null;
 
-function makeAdminPrompt(index) {
-    const user = users[index];
+function makeAdminPrompt(userId) {
+    if (getAdminRole() !== "Owner") {
+        alert("Only the Owner can grant admin access.");
+        return;
+    }
+    const user = findUserById(userId);
     if (!user) return;
 
     if (user.role === "Admin" || user.role === "Owner") {
         alert("This user already has admin access.");
         return;
     }
-    const alreadyPromoted = users.some(u => u.email.toLowerCase() === (user.email || "").toLowerCase() && (u.role === "Admin" || u.role === "Owner"));
+    const alreadyPromoted = users.some(u => (u.email || "").toLowerCase() === (user.email || "").toLowerCase() && (u.role === "Admin" || u.role === "Owner"));
     if (alreadyPromoted) {
         alert("This user already has an admin account linked to this email.");
         return;
@@ -1764,8 +1890,12 @@ document.getElementById("confirmMakeAdmin")?.addEventListener("click", async fun
     pendingMakeAdminUserId = null;
 });
 
-async function removeAdminPrompt(index) {
-    const user = users[index];
+async function removeAdminPrompt(userId) {
+    if (getAdminRole() !== "Owner") {
+        alert("Only the Owner can remove admin access.");
+        return;
+    }
+    const user = findUserById(userId);
     if (!user || user.role !== "Admin") return;
 
     const displayName = user.name || user.fullName || user.email || "this admin";
@@ -1848,26 +1978,25 @@ function loadDonations() {
 
     paginated.forEach(obj => {
         const donation = obj.data;
-        const index = obj.originalIndex;
-        
+        const did = donation.id || "";
         const statusText = donation.status || "Pending";
         const statusClass = statusText.toLowerCase();
 
-        let actionButtons = `<button onclick="viewDonation(${index})">👁 View</button>`;
+        let actionButtons = `<button type="button" data-don-action="view" data-id="${escapeAttr(did)}">👁 View</button>`;
         if (statusText === "Pending") {
             actionButtons += `
-            <button onclick="verifyDonation(${index})">✅ Verify</button>
-            <button onclick="rejectDonation(${index})">❌ Reject</button>`;
+            <button type="button" data-don-action="verify" data-id="${escapeAttr(did)}">✅ Verify</button>
+            <button type="button" data-don-action="reject" data-id="${escapeAttr(did)}">❌ Reject</button>`;
         }
 
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${donation.id || "-"}</td>
-            <td>${donation.campaignId || donation.campaign || "-"}</td>
-            <td>${donation.name || donation.userId || "-"}</td>
-            <td>₹${donation.amount || 0}</td>
-            <td><span class="status ${statusClass}">${statusText}</span></td>
-            <td>${formatForDashboard(donation.date)}</td>
+            <td>${escapeHtml(did || "-")}</td>
+            <td>${escapeHtml(donation.campaignId || donation.campaign || "-")}</td>
+            <td>${escapeHtml(donation.name || donation.userId || "-")}</td>
+            <td>₹${Number(donation.amount) || 0}</td>
+            <td><span class="status ${escapeAttr(statusClass)}">${escapeHtml(statusText)}</span></td>
+            <td>${escapeHtml(formatForDashboard(donation.date))}</td>
             <td>
                 <div class="table-actions">${actionButtons}</div>
             </td>
@@ -1878,6 +2007,17 @@ function loadDonations() {
     const pageInfo = document.getElementById("donationPageInfo");
     if (pageInfo) pageInfo.innerText = `Page ${pageState.donations} of ${totalPages}`;
 }
+
+document.getElementById("donationTable")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-don-action]");
+    if (!btn) return;
+    const action = btn.dataset.donAction;
+    const did = btn.dataset.id || "";
+    if (!did) return;
+    if (action === "view") viewDonation(did);
+    else if (action === "verify") verifyDonation(did);
+    else if (action === "reject") rejectDonation(did);
+});
 
 document.getElementById("donationSearch")?.addEventListener("input", () => { pageState.donations = 1; loadDonations(); });
 document.getElementById("donationFilter")?.addEventListener("change", () => { pageState.donations = 1; loadDonations(); });

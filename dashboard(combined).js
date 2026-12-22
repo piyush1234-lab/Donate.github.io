@@ -1,72 +1,91 @@
 /*=====================================
-      API ENDPOINT (Single Declaration)
+      API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    escapeHtml,
+    escapeAttr,
+    safeJsonParse,
+    getDriveImageUrl,
+    getAuthState,
+    clearUserAuth,
+    parseDateValue,
+    initFloatingHearts,
+    apiPost
+} = window.GiftBloom;
 
 /*=====================================
         LOGIN CHECK
 =====================================*/
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-
-// If neither storage has a valid login state, kick them out
-if (!isPersistentLogin && !isSessionLogin) {
-    
-    // 1. Stop them and show the alert
+const authState = getAuthState();
+if (!authState.isLoggedIn || !authState.user || (!authState.user.userId && !authState.user.id)) {
     alert("You have been logged out for security reasons. Please log in again to access your dashboard.");
-    
-    // 2. Redirect back to login ONLY after they click "OK"
-    window.location.href = "login.html"; 
+    window.location.href = "login.html";
 }
 
+function formatDateForInput(val) {
+    if (!val) return "";
+    const s = String(val).trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
+    if (dmy) {
+        return dmy[3] + "-" + String(dmy[2]).padStart(2, "0") + "-" + String(dmy[1]).padStart(2, "0");
+    }
+    const parsed = parseDateValue(s);
+    if (parsed && !isNaN(parsed.getTime())) {
+        const y = parsed.getFullYear();
+        const m = String(parsed.getMonth() + 1).padStart(2, "0");
+        const d = String(parsed.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+    }
+    return "";
+}
 
 /**
  * Universal Utility function to communicate with Google Apps Script backend
- * (Global loader.js automatically intercepts fetch() calls to show/hide the loader)
  */
 async function sendToBackend(action, payload) {
     try {
-        document.body.style.cursor = 'wait';
-
-        const response = await fetch(API_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: action, data: payload })
-        });
-        const result = await response.json();
-        
-        document.body.style.cursor = 'default';
+        document.body.style.cursor = "wait";
+        const result = await apiPost(action, payload);
+        document.body.style.cursor = "default";
         return result;
-        
     } catch (error) {
         console.error("Backend Error:", error);
-        document.body.style.cursor = 'default';
+        document.body.style.cursor = "default";
         alert("Failed to communicate with the server. Please check your network.");
         return null;
     }
 }
 
-
 /*=====================================
       CONNECTED PAYMENT FUNCTIONS
 =====================================*/
+function findDonationById(donationId) {
+    return donations.find(d => String(d.id || "") === String(donationId || ""));
+}
 
-async function creatorVerify(index) {
-    const activeUserId = currentUser.userId || currentUser.id;
-    const pendingDonations = donations.filter(d => {
-        const campaign = campaigns.find(c => (c.campaignId || "") === (d.campaignId || d.campaign));
-        return (!campaign || campaign.ownerId === activeUserId) && d.status === "Pending";
-    });
-
-    const payment = pendingDonations[index];
+async function creatorVerify(donationId) {
+    const payment = findDonationById(donationId);
     if (!payment) return;
 
-    if (!confirm(`Verify payment of ₹${payment.amount} from ${payment.name}?`)) return;
+    const donorLabel = (payment.anonymous === true || String(payment.anonymous).toUpperCase() === "TRUE")
+        ? "Anonymous"
+        : (payment.name || "Supporter");
+    if (!confirm(`Verify payment of ₹${payment.amount} from ${donorLabel}?`)) return;
 
-    const result = await sendToBackend('verifyPayment', { paymentId: payment.id, token: currentUser.token });
+    const result = await sendToBackend("verifyPayment", {
+        paymentId: payment.id,
+        donationId: payment.id,
+        token: currentUser?.token || ""
+    });
 
     if (result && result.status === "Success") {
-        payment.status = 'Verified';
+        payment.status = "Verified";
+        payment.verifiedBy = (result.data && result.data.verifiedBy) || "Campaign Creator";
+        payment.verifiedDate = (result.data && result.data.verifiedDate) || new Date().toLocaleString();
+        if (result.data && result.data.transactionId) payment.transactionId = result.data.transactionId;
         localStorage.setItem("donations", JSON.stringify(donations));
         loadPendingPayments();
         loadPaymentHistory();
@@ -77,23 +96,23 @@ async function creatorVerify(index) {
     }
 }
 
-async function creatorReject(index) {
-    const activeUserId = currentUser.userId || currentUser.id;
-    const pendingDonations = donations.filter(d => {
-        const campaign = campaigns.find(c => (c.campaignId || "") === (d.campaignId || d.campaign));
-        return (!campaign || campaign.ownerId === activeUserId) && d.status === "Pending";
-    });
-
-    const payment = pendingDonations[index];
+async function creatorReject(donationId) {
+    const payment = findDonationById(donationId);
     if (!payment) return;
 
-    const reason = prompt(`Rejecting payment from ${payment.name}. Provide a reason (Optional):`);
+    const reason = prompt(`Rejecting payment from ${payment.name || "Supporter"}. Provide a reason (Optional):`);
     if (reason === null) return;
 
-    const result = await sendToBackend('rejectPayment', { paymentId: payment.id, reason: reason, token: currentUser.token });
+    const result = await sendToBackend("rejectPayment", {
+        paymentId: payment.id,
+        donationId: payment.id,
+        reason: reason,
+        token: currentUser?.token || ""
+    });
 
     if (result && result.status === "Success") {
-        payment.status = 'Rejected';
+        payment.status = "Rejected";
+        payment.reason = reason || "No reason provided";
         localStorage.setItem("donations", JSON.stringify(donations));
         loadPendingPayments();
         loadPaymentHistory();
@@ -103,14 +122,41 @@ async function creatorReject(index) {
     }
 }
 
-
 /*=====================================
-      VIEW DONATION DETAILS
+      VIEW DONATION DETAILS MODAL
 =====================================*/
-function viewCreatorDonation(index) {
-    // This will currently trigger a safe alert. 
-    // Once you build your modal (HTML popup), you can link it here!
-    alert("Donation details clicked! You can connect your modal popup here.");
+function viewCreatorDonation(donationId) {
+    const payment = findDonationById(donationId);
+    if (!payment) return;
+
+    const modal = document.getElementById("creatorDonationModal");
+    const body = document.getElementById("creatorDonationModalBody");
+    const closeBtn = document.getElementById("closeCreatorDonationModal");
+    if (!modal || !body) {
+        alert(`Donation ${payment.id}: ₹${payment.amount} (${payment.status})`);
+        return;
+    }
+
+    const matchedCamp = campaigns.find(c => String(c.campaignId || "") === String(payment.campaignId || payment.campaign || ""));
+    const campName = payment.campaignName || (matchedCamp && (matchedCamp.giftName || matchedCamp.gift)) || payment.campaignId || "-";
+    const isAnon = payment.anonymous === true || String(payment.anonymous).toUpperCase() === "TRUE";
+    const donorDisplay = isAnon ? "Anonymous" : (payment.name || "Supporter");
+
+    body.innerHTML = `
+        <p><b>Donation ID:</b> ${escapeHtml(payment.id || "-")}</p>
+        <p><b>Campaign:</b> ${escapeHtml(campName)} (${escapeHtml(payment.campaignId || "-")})</p>
+        <p><b>Donor:</b> ${escapeHtml(donorDisplay)}</p>
+        <p><b>Amount:</b> ₹${Number(payment.amount) || 0}</p>
+        <p><b>Status:</b> ${escapeHtml(payment.status || "Pending")}</p>
+        <p><b>Transaction / UTR:</b> ${escapeHtml(payment.transactionId || "-")}</p>
+        <p><b>Verified By:</b> ${escapeHtml(payment.verifiedBy || "-")}</p>
+        <p><b>Date:</b> ${escapeHtml(String(payment.verifiedDate || payment.date || "-"))}</p>
+        ${payment.reason ? `<p><b>Reason:</b> ${escapeHtml(payment.reason)}</p>` : ""}
+        ${payment.message ? `<p><b>Message:</b> "${escapeHtml(payment.message)}"</p>` : ""}
+    `;
+    modal.style.display = "flex";
+    if (closeBtn) closeBtn.onclick = () => { modal.style.display = "none"; };
+    modal.onclick = (e) => { if (e.target === modal) modal.style.display = "none"; };
 }
 
 
@@ -187,17 +233,7 @@ if (currentUser && (currentUser.userId || currentUser.id)){
         document.getElementById("mobile").value=currentUser.mobile || "";
 
     if(document.getElementById("dob")) {
-        let formattedDob = "";
-        if (currentUser.dob) {
-            try {
-                // Extracts just the YYYY-MM-DD part from the date string
-                formattedDob = new Date(currentUser.dob).toISOString().split('T')[0];
-            } catch(e) {
-                // Fallback just in case it's already a simple string
-                formattedDob = currentUser.dob; 
-            }
-        }
-        document.getElementById("dob").value = formattedDob;
+        document.getElementById("dob").value = formatDateForInput(currentUser.dob);
     }
 
     if(document.getElementById("gender"))
@@ -293,6 +329,8 @@ JSON.parse(localStorage.getItem("donations")) || [];
 /*=====================================
       LOAD CAMPAIGNS
 =====================================*/
+let dashboardAnalyticsMeta = {};
+
 async function loadCampaigns() {
     if (!campaignContainer) return;
 
@@ -307,19 +345,26 @@ async function loadCampaigns() {
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify({
                 action: "getUserCampaigns",
-                data: { userId: currentUser.id || currentUser.userId }
+                data: {
+                    userId: currentUser.id || currentUser.userId,
+                    token: currentUser.token || ""
+                }
             })
         });
         const result = await response.json();
 
         if (result.status === "Success") {
-            campaigns = result.data.map(c => ({
+            const rawCampaigns = Array.isArray(result.data)
+                ? result.data
+                : (Array.isArray(result.data?.campaigns) ? result.data.campaigns : []);
+            dashboardAnalyticsMeta = (!Array.isArray(result.data) && result.data) ? result.data : {};
+
+            campaigns = rawCampaigns.map(c => ({
                 ...c,
-                // Fallbacks to handle naming inconsistencies between frontend and backend
                 giftName: c.giftName || c.gift || c.title || c.campaignName || "Campaign",
-                target: c.targetAmount || c.target || 0,
-                raised: c.raisedAmount || c.raised || 0,
-                donors: c.donorsCount || c.donors || 0,
+                target: Number(c.targetAmount || c.target) || 0,
+                raised: Number(c.raisedAmount || c.raised) || 0,
+                donors: Number(c.donorsCount || c.donors) || 0,
                 image: c.giftImageUrl || c.image || ""
             }));
 
@@ -332,6 +377,7 @@ async function loadCampaigns() {
                 <p>Create your first campaign.</p>
                 </div>`;
                 updateDashboardStats();
+                if (typeof loadProfileStats === "function") loadProfileStats();
                 return;
             }
 
@@ -339,85 +385,76 @@ async function loadCampaigns() {
                 let percent = campaign.target > 0 ? Math.round((campaign.raised / campaign.target) * 100) : 0;
                 if (percent > 100) percent = 100;
 
-                // --- Improved Image URL Formatting (fallback aligned with campaign.js) ---
-                let sourceImg = (campaign.image || "").trim();
-                let displayImage = 'images/teddy.jpg'; 
+                const displayImage = getDriveImageUrl(campaign.image || campaign.giftImageUrl, 1000, DEFAULT_GIFT_IMAGE);
 
-                if (sourceImg !== "") {
-                    displayImage = sourceImg;
-                    // Handle all variations of Google Drive URLs
-                    if (displayImage.includes("drive.google.com")) {
-                        let fileId = "";
-                        if (displayImage.includes("/file/d/")) {
-                            fileId = displayImage.split("/file/d/")[1].split("/")[0];
-                        } else if (displayImage.includes("id=")) {
-                            fileId = displayImage.split("id=")[1].split("&")[0];
-                        }
+                let isVerified = Boolean(campaign.verified) &&
+                    String(campaign.verified).toLowerCase() !== "false" &&
+                    String(campaign.verified).trim() !== "";
+                if (campaign.adminStatus === "Approved") isVerified = true;
 
-                        if (fileId) {
-                            displayImage = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
-                        }
-                    }
+                const adminBadge = isVerified
+                    ? `<span style="display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;color:#2e7d32;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:8px;">✅ Admin Verified</span>`
+                    : "";
+
+                let statusBadge = "";
+                if (campaign.status === "Hidden") {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;background:#fdecea;color:#c62828;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:6px;">🙈 Hidden</span>`;
+                } else if (campaign.status === "Blocked") {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;background:#fdecea;color:#b71c1c;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:6px;">🚫 Blocked</span>`;
+                } else if (campaign.status === "Completed") {
+                    statusBadge = `<span style="display:inline-flex;align-items:center;gap:4px;background:#e3fcef;color:#0b8a38;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:6px;">🎉 Completed</span>`;
                 }
 
-                // Verification check — same admin verification logic as campaign.js's renderCampaignPage()
-                let isVerified = Boolean(campaign.verified) && 
-                                 String(campaign.verified).toLowerCase() !== "false" && 
-                                 String(campaign.verified).trim() !== "";
-
-                if (campaign.adminStatus === "Approved") {
-                    isVerified = true;
-                }
-
-                let adminBadge = "";
-                if (isVerified) {
-                    adminBadge = `<span style="display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;color:#2e7d32;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:8px;">✅ Admin Verified</span>`;
-                }
-
-                // Hidden-by-admin check — same status flag campaign.js checks (ADMIN FIX 1) to block public viewers.
-                // The owner still needs to see their own campaign here, just with a clear heads-up why it's not public.
-                let isHiddenByAdmin = campaign.status === "Hidden";
-                let hiddenBadge = "";
-                if (isHiddenByAdmin) {
-                    hiddenBadge = `<span style="display:inline-flex;align-items:center;gap:4px;background:#fdecea;color:#c62828;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:6px;">🚫 Hidden by Admin</span>`;
-                }
-
-                // Render card using resolved giftName and robust fallback placeholder
+                const cid = campaign.campaignId || "";
                 campaignContainer.innerHTML += `
                 <div class="campaign-card">
-                    <img src="${displayImage}" alt="Campaign" onerror="this.onerror=null; this.src='https://placehold.co/600x400/ff4d8d/ffffff?text=GiftBloom';">
+                    <img src="${escapeAttr(displayImage)}" alt="${escapeAttr(campaign.giftName)}" onerror="this.onerror=null; this.src='${escapeAttr(DEFAULT_GIFT_IMAGE)}';">
                     <div class="campaign-info">
-                        <h3>${campaign.giftName} ${adminBadge}${hiddenBadge}</h3>
-                        <p>For ${campaign.receiver || "Someone Special"} ❤️</p>
+                        <h3>${escapeHtml(campaign.giftName)} ${adminBadge}${statusBadge}</h3>
+                        <p>For ${escapeHtml(campaign.receiver || "Someone Special")} ❤️</p>
 
                         <div class="progress">
                             <div class="fill" style="width:${percent}%"></div>
                         </div>
                         <span>₹${campaign.raised || 0} / ₹${campaign.target}</span>
                         <div class="campaign-buttons">
-                            <button onclick="window.location.href='campaigns.html?id=${campaign.campaignId}'">👀 View</button>
-                            <button onclick="editCampaign('${campaign.campaignId}')">✏ Edit</button>
-                            <button onclick="campaignAnalytics('${campaign.campaignId}')">📊 Analytics</button>
-                            <button onclick="shareCampaign('${campaign.campaignId}')">📤 Share</button>
-                            <button onclick="deleteCampaign('${campaign.campaignId}')">🗑 Delete</button>
+                            <button type="button" data-dash-action="view" data-cid="${escapeAttr(cid)}">👀 View</button>
+                            <button type="button" data-dash-action="edit" data-cid="${escapeAttr(cid)}">✏ Edit</button>
+                            <button type="button" data-dash-action="analytics" data-cid="${escapeAttr(cid)}">📊 Analytics</button>
+                            <button type="button" data-dash-action="share" data-cid="${escapeAttr(cid)}">📤 Share</button>
+                            <button type="button" data-dash-action="delete" data-cid="${escapeAttr(cid)}">🗑 Delete</button>
                         </div>
                     </div>
                 </div>`;
             });
 
             updateDashboardStats();
-            if (typeof loadProfileStats === 'function') loadProfileStats();
-            if (typeof loadCampaignListForAnalytics === 'function') loadCampaignListForAnalytics();
+            if (typeof loadProfileStats === "function") loadProfileStats();
+            if (typeof loadCampaignListForAnalytics === "function") loadCampaignListForAnalytics();
             loadPendingPayments();
             loadPaymentHistory();
             loadMessages();
-
         } else {
-            campaignContainer.innerHTML = `<div class="glass" style="padding:30px;text-align:center;"><p>❌ ${result.message}</p></div>`;
+            campaignContainer.innerHTML = `<div class="glass" style="padding:30px;text-align:center;"><p>❌ ${escapeHtml(result.message || "Unable to load campaigns.")}</p></div>`;
         }
     } catch (error) {
         campaignContainer.innerHTML = `<div class="glass" style="padding:30px;text-align:center;"><p>❌ Network Error.</p></div>`;
     }
+}
+
+if (campaignContainer) {
+    campaignContainer.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-dash-action]");
+        if (!btn) return;
+        const action = btn.dataset.dashAction;
+        const cid = btn.dataset.cid || "";
+        if (!cid) return;
+        if (action === "view") window.location.href = "campaigns.html?id=" + encodeURIComponent(cid);
+        else if (action === "edit") editCampaign(cid);
+        else if (action === "analytics") campaignAnalytics(cid);
+        else if (action === "share") shareCampaign(cid);
+        else if (action === "delete") deleteCampaign(cid);
+    });
 }
 
 
@@ -495,22 +532,63 @@ try {
 /*=====================================
       EDIT CAMPAIGN
 =====================================*/
-function editCampaign(campaignId) {
+async function editCampaign(campaignId) {
     let campaignToEdit = campaigns.find(c => c.campaignId === campaignId);
-    if(!campaignToEdit) return;
-    
-    const uid = currentUser.userId || currentUser.id || "";
+    if (!campaignToEdit) return;
 
-    // Save the data and the exact ID (supports both legacy keys and per-user draft keys in create.js)
-    localStorage.setItem("newCampaign", JSON.stringify(campaignToEdit));
-    localStorage.setItem("editingId", campaignId); 
-    localStorage.setItem("draftTime", Date.now());
-    if (uid) {
-        localStorage.setItem("draftData_" + uid, JSON.stringify(campaignToEdit));
-        localStorage.setItem("draftTime_" + uid, Date.now());
+    if (campaignToEdit.status === "Blocked" || campaignToEdit.status === "Completed") {
+        alert("A " + campaignToEdit.status.toLowerCase() + " campaign cannot be edited.");
+        return;
     }
-    
-    // Send the user to the form
+
+    // Ensure full campaign fields (story, qr, upi, expenses) are loaded
+    if (!campaignToEdit.story || !campaignToEdit.qrImageUrl || !campaignToEdit.upiId) {
+        try {
+            const res = await sendToBackend("getCampaignById", {
+                campaignId: campaignId,
+                token: currentUser.token || ""
+            });
+            if (res && res.status === "Success" && res.data) {
+                campaignToEdit = { ...campaignToEdit, ...res.data };
+            }
+        } catch (e) {}
+    }
+
+    const uid = currentUser.userId || currentUser.id || "";
+    const parsedExpenses = safeJsonParse(
+        typeof campaignToEdit.expenses === "string" ? campaignToEdit.expenses : JSON.stringify(campaignToEdit.expenses || []),
+        []
+    ) || [];
+
+    const draftPayload = {
+        campaignId: campaignToEdit.campaignId,
+        ownerId: campaignToEdit.ownerId || uid,
+        isEdit: true,
+        creator: campaignToEdit.creator || currentUser.name || "",
+        gift: campaignToEdit.gift || campaignToEdit.giftName || "",
+        receiver: campaignToEdit.receiver || "",
+        occasion: campaignToEdit.occasion || "Birthday",
+        category: campaignToEdit.category || "Soft Toy",
+        target: campaignToEdit.targetAmount || campaignToEdit.target || 0,
+        targetDate: campaignToEdit.targetDate || "",
+        story: campaignToEdit.story || "",
+        receiveMessages: (campaignToEdit.receiveMessages === false || String(campaignToEdit.receiveMessages).toLowerCase() === "no" || String(campaignToEdit.receiveMessages).toUpperCase() === "FALSE") ? "no" : "yes",
+        giftImageBase64: campaignToEdit.giftImageUrl || campaignToEdit.image || "",
+        qrImageBase64: campaignToEdit.qrImageUrl || "",
+        upiId: campaignToEdit.upiId || "",
+        status: campaignToEdit.status || "Active",
+        adminApproved: campaignToEdit.adminStatus || "Pending"
+    };
+
+    localStorage.setItem("editingIndex", campaignId);
+    localStorage.setItem("editCampaignId", campaignId);
+    if (uid) {
+        localStorage.setItem("draftData_" + uid, JSON.stringify(draftPayload));
+        localStorage.setItem("draftTime_" + uid, String(Date.now()));
+        localStorage.setItem("campaignExpenses_" + uid, JSON.stringify(parsedExpenses));
+        localStorage.setItem("expenseTime_" + uid, String(Date.now()));
+    }
+
     window.location.href = "create.html";
 }
 
@@ -572,34 +650,37 @@ return;
 
 }
 
-pendingDonations.forEach((d,index)=>{
+pendingDonations.forEach((d) => {
+const isAnon = d.anonymous === true || String(d.anonymous).toUpperCase() === "TRUE";
+const donorDisplay = isAnon ? "Anonymous" : (d.name || "Supporter");
+const did = d.id || "";
 
 paymentList.innerHTML+=`
 
 <div class="glass"
 style="padding:20px;margin-bottom:20px;">
 
-<h3>${d.name}</h3>
+<h3>${escapeHtml(donorDisplay)}</h3>
 
-<p><b>Donation ID :</b> ${d.id}</p>
+<p><b>Donation ID :</b> ${escapeHtml(did)}</p>
 
-<p><b>Campaign :</b> ${d.campaignId}</p>
+<p><b>Campaign :</b> ${escapeHtml(d.campaignId || "-")}</p>
 
-<p><b>Amount :</b> ₹${d.amount}</p>
+<p><b>Amount :</b> ₹${Number(d.amount) || 0}</p>
 
-<p><b>Status :</b> ${d.status}</p>
+<p><b>Status :</b> ${escapeHtml(d.status || "Pending")}</p>
 
 <div style="margin-top:15px;display:flex;gap:10px;flex-wrap:wrap;">
 
-<button onclick="creatorVerify(${index})">
+<button type="button" data-pay-action="verify" data-did="${escapeAttr(did)}">
 ✅ Payment Received
 </button>
 
-<button onclick="viewCreatorDonation(${index})">
+<button type="button" data-pay-action="view" data-did="${escapeAttr(did)}">
 👁 View
 </button>
 
-<button onclick="creatorReject(${index})">
+<button type="button" data-pay-action="reject" data-did="${escapeAttr(did)}">
 ❌ Reject
 </button>
 
@@ -611,6 +692,18 @@ style="padding:20px;margin-bottom:20px;">
 
 });
 
+}
+
+if (paymentList) {
+    paymentList.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-pay-action]");
+        if (!btn) return;
+        const did = btn.dataset.did || "";
+        if (!did) return;
+        if (btn.dataset.payAction === "verify") creatorVerify(did);
+        else if (btn.dataset.payAction === "reject") creatorReject(did);
+        else if (btn.dataset.payAction === "view") viewCreatorDonation(did);
+    });
 }
 
 /*=====================================
@@ -1168,8 +1261,7 @@ async function logout() {
             body: JSON.stringify({ action: "logoutSession", data: { token: currentUser?.token } })
         });
     } catch (e) { console.log("Session cleanup failed: " + e); }
-    localStorage.clear();
-    sessionStorage.clear();
+    clearUserAuth();
     window.location.href = "login.html";
 }
 
@@ -1414,12 +1506,20 @@ function loadNotifications(filter = "all") {
         <div class="notification-item ${item.read ? "" : "unread"}">
             <div class="icon">${icon}</div>
             <div class="content">
-                <h3>${item.title}</h3>
-                <p>${item.message}</p>
-                <div class="time">${formatRelativeTime(item.date)}</div>
-                ${item.read ? "" : `<button class="mark-read" onclick="markRead('${item.id}')">Mark Read</button>`}
+                <h3>${escapeHtml(item.title || "")}</h3>
+                <p>${escapeHtml(item.message || "")}</p>
+                <div class="time">${escapeHtml(formatRelativeTime(item.date))}</div>
+                ${item.read ? "" : `<button class="mark-read" data-nid="${escapeAttr(item.id || "")}">Mark Read</button>`}
             </div>
         </div>`;
+    });
+}
+
+if (list) {
+    list.addEventListener("click", (e) => {
+        const btn = e.target.closest("button.mark-read[data-nid]");
+        if (!btn) return;
+        markRead(btn.dataset.nid);
     });
 }
 
@@ -1490,10 +1590,10 @@ async function loadRecentActivity() {
 
     activityList.innerHTML = "";
     recent.forEach(d => {
-        const isAnon = d.anonymous === true || d.anonymous === "TRUE";
+        const isAnon = d.anonymous === true || String(d.anonymous).toUpperCase() === "TRUE";
         const donorName = isAnon ? "Someone" : (d.name || "A supporter");
         const icon = d.status === "Verified" ? "✅" : d.status === "Rejected" ? "❌" : "💰";
-        activityList.innerHTML += `<div class="activity-item">${icon} ${donorName} donated ₹${d.amount} — ${d.status}</div>`;
+        activityList.innerHTML += `<div class="activity-item">${icon} ${escapeHtml(donorName)} donated ₹${Number(d.amount) || 0} — ${escapeHtml(d.status || "Pending")}</div>`;
     });
 }
 
@@ -1564,31 +1664,34 @@ return;
 
 }
 
-history.forEach((d,index)=>{
+history.forEach((d) => {
+const isAnon = d.anonymous === true || String(d.anonymous).toUpperCase() === "TRUE";
+const donorDisplay = isAnon ? "Anonymous" : (d.name || "Supporter");
+const did = d.id || "";
 
 paymentHistoryTable.innerHTML+=`
 
 <tr>
 
-<td>${d.id}</td>
+<td>${escapeHtml(did)}</td>
 
-<td>${d.transactionId||"-"}</td>
+<td>${escapeHtml(d.transactionId || "-")}</td>
 
-<td>${d.name}</td>
+<td>${escapeHtml(donorDisplay)}</td>
 
-<td>${d.campaignId}</td>
+<td>${escapeHtml(d.campaignId || "-")}</td>
 
-<td>₹${d.amount}</td>
+<td>₹${Number(d.amount) || 0}</td>
 
-<td>${d.status}</td>
+<td>${escapeHtml(d.status || "-")}</td>
 
-<td>${d.verifiedBy||"-"}</td>
+<td>${escapeHtml(d.verifiedBy || "-")}</td>
 
-<td>${d.verifiedDate||d.date}</td>
+<td>${escapeHtml(String(d.verifiedDate || d.date || "-"))}</td>
 
 <td>
 
-<button onclick="viewCreatorDonation(${index})">
+<button type="button" data-hist-did="${escapeAttr(did)}">
 
 👁 View
 
@@ -1602,6 +1705,14 @@ paymentHistoryTable.innerHTML+=`
 
 });
 
+}
+
+if (paymentHistoryTable) {
+    paymentHistoryTable.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-hist-did]");
+        if (!btn) return;
+        viewCreatorDonation(btn.dataset.histDid);
+    });
 }
 
 loadPaymentHistory();
@@ -1689,25 +1800,129 @@ function loadMessages() {
         return;
     }
 
-    // Render each message
+    // Render each wish
     userMessages.forEach(msg => {
         const matchedCamp = campaigns.find(c => (c.campaignId || "") === (msg.campaignId || msg.campaign));
-        const campaignName = msg.campaignName || (matchedCamp && (matchedCamp.giftName || matchedCamp.gift)) || msg.campaignId || "Your Campaign"; 
-        
+        const campaignName = msg.campaignName || (matchedCamp && (matchedCamp.giftName || matchedCamp.gift)) || msg.campaignId || "Your Campaign";
+        const isAnon = msg.anonymous === true || String(msg.anonymous).toUpperCase() === "TRUE";
+        const senderDisplay = isAnon ? "Anonymous Donor" : (msg.name || "Anonymous Donor");
+
         messagesList.innerHTML += `
             <div class="message-item">
                 <div class="message-header">
-                    <h3>${msg.name || "Anonymous Donor"}</h3>
-                    <span class="message-amount">₹${msg.amount || 0}</span>
+                    <h3>${escapeHtml(senderDisplay)}</h3>
+                    <span class="message-amount">₹${Number(msg.amount) || 0}</span>
                 </div>
                 <div class="message-body">
-                    "${msg.message}"
+                    "${escapeHtml(msg.message)}"
                 </div>
-                <span class="message-campaign">For: ${campaignName} | ${msg.date || ""}</span>
+                <span class="message-campaign">For: ${escapeHtml(campaignName)} | ${escapeHtml(String(msg.date || ""))}</span>
             </div>
         `;
     });
+
+    loadCreatorDmThreads();
 }
+
+let activeDmThread = null;
+
+async function loadCreatorDmThreads() {
+    const threadsBox = document.getElementById("dmThreadsList");
+    if (!threadsBox) return;
+    threadsBox.innerHTML = "<p style='color:#888;'>Checking conversations...</p>";
+
+    try {
+        const res = await sendToBackend("getMyCampaignThreads", { token: currentUser?.token || "" });
+        if (!res || res.status !== "Success" || !Array.isArray(res.data) || res.data.length === 0) {
+            threadsBox.innerHTML = "<p style='color:#888;font-size:13.5px;'>No direct supporter conversations yet.</p>";
+            return;
+        }
+        threadsBox.innerHTML = "";
+        res.data.forEach((t) => {
+            const btn = document.createElement("div");
+            btn.className = "message-item";
+            btn.style.cursor = "pointer";
+            btn.innerHTML = `
+                <div class="message-header">
+                    <h3>💬 ${escapeHtml(t.threadUserName || t.threadUserId || "Supporter")}</h3>
+                    <span class="message-amount" style="font-size:12px;">Open Chat →</span>
+                </div>
+                <div class="message-body">${escapeHtml(t.lastMessage || "")}</div>
+                <span class="message-campaign">${escapeHtml(t.campaignName || t.campaignId)} | ${escapeHtml(formatRelativeTime(t.date))}</span>
+            `;
+            btn.addEventListener("click", () => openCreatorDmThread(t));
+            threadsBox.appendChild(btn);
+        });
+    } catch (e) {
+        threadsBox.innerHTML = "<p style='color:#888;font-size:13.5px;'>Could not load direct messages.</p>";
+    }
+}
+
+async function openCreatorDmThread(thread) {
+    activeDmThread = thread;
+    const panel = document.getElementById("creatorThreadPanel");
+    const header = document.getElementById("creatorChatHeader");
+    const msgBox = document.getElementById("creatorChatMessages");
+    if (!panel || !header || !msgBox) return;
+
+    header.textContent = `${thread.threadUserName || thread.threadUserId} • ${thread.campaignName || thread.campaignId}`;
+    panel.style.display = "block";
+    msgBox.innerHTML = "<p style='color:#888;font-size:13px;'>Loading messages...</p>";
+
+    const res = await sendToBackend("getCampaignThread", {
+        token: currentUser?.token || "",
+        campaignId: thread.campaignId,
+        recipientId: thread.threadUserId
+    });
+    if (!res || res.status !== "Success" || !Array.isArray(res.data)) {
+        msgBox.innerHTML = "<p style='color:#d60000;font-size:13px;'>Could not load conversation.</p>";
+        return;
+    }
+
+    msgBox.innerHTML = "";
+    const myUid = String(currentUser.userId || currentUser.id || "");
+    res.data.forEach((m) => {
+        const isSelf = String(m.senderId || "") === myUid;
+        const bubble = document.createElement("div");
+        bubble.style.cssText = isSelf
+            ? "align-self:flex-end;background:linear-gradient(135deg,#ff4d8d,#ff758c);color:#fff;padding:8px 13px;border-radius:14px 14px 2px 14px;max-width:80%;font-size:13.5px;"
+            : "align-self:flex-start;background:#fff;border:1px solid #ffd4e5;color:#333;padding:8px 13px;border-radius:14px 14px 14px 2px;max-width:80%;font-size:13.5px;";
+        bubble.textContent = m.message || "";
+        msgBox.appendChild(bubble);
+    });
+    msgBox.scrollTop = msgBox.scrollHeight;
+}
+
+document.getElementById("closeCreatorThreadBtn")?.addEventListener("click", () => {
+    activeDmThread = null;
+    const panel = document.getElementById("creatorThreadPanel");
+    if (panel) panel.style.display = "none";
+});
+
+document.getElementById("sendCreatorReplyBtn")?.addEventListener("click", async () => {
+    if (!activeDmThread) return;
+    const input = document.getElementById("creatorChatInput");
+    const btn = document.getElementById("sendCreatorReplyBtn");
+    const text = (input?.value || "").trim();
+    if (!text) return;
+
+    btn.disabled = true;
+    const res = await sendToBackend("sendCampaignMessage", {
+        token: currentUser?.token || "",
+        campaignId: activeDmThread.campaignId,
+        recipientId: activeDmThread.threadUserId,
+        message: text
+    });
+    btn.disabled = false;
+
+    if (res && res.status === "Success") {
+        input.value = "";
+        await openCreatorDmThread(activeDmThread);
+        loadCreatorDmThreads();
+    } else {
+        alert("❌ " + ((res && res.message) || "Failed to send reply."));
+    }
+});
 
 /*=====================================
       ANALYTICS SYSTEM
@@ -1725,10 +1940,10 @@ function loadCampaignListForAnalytics(){
     }
     
     campaigns.forEach(c => {
-        campaignSelect.innerHTML += `<option value="${c.campaignId}">${c.gift || c.giftName} (For ${c.receiver})</option>`;
+        campaignSelect.innerHTML += `<option value="${escapeAttr(c.campaignId)}">${escapeHtml(c.gift || c.giftName)} (For ${escapeHtml(c.receiver || "Special Someone")})</option>`;
     });
     
-    loadAnalytics(campaigns[0].campaignId); // Load the first campaign's ID by default
+    loadAnalytics(campaigns[0].campaignId);
 }
 
 if(campaignSelect){
@@ -1748,7 +1963,7 @@ function loadAnalytics(campaignId){
     const shares = Number(c.shares) || 0;
     const likes = Number(c.likes) || 0;
 
-    const progress = target > 0 ? Math.round((raised / target) * 100) : 0;
+    const progress = target > 0 ? Math.min(Math.round((raised / target) * 100), 100) : 0;
 
     // Update Top Overview
     if (document.getElementById("totalRaised")) document.getElementById("totalRaised").innerText = "₹" + raised;
@@ -1762,10 +1977,38 @@ function loadAnalytics(campaignId){
     const progressFill = document.getElementById("progressFill");
     if(progressFill) progressFill.style.width = progress + "%";
 
-    // Update Summaries
-    if (document.getElementById("todayDonation")) document.getElementById("todayDonation").innerText = "₹" + (c.todayDonation || 0);
-    if (document.getElementById("weekDonation")) document.getElementById("weekDonation").innerText = "₹" + (c.weekDonation || 0);
-    if (document.getElementById("monthDonation")) document.getElementById("monthDonation").innerText = "₹" + (c.monthDonation || raised);
+    // Compute per-campaign today/week/month & top donors from live verified donations
+    let todayTotal = 0, weekTotal = 0, monthTotal = 0;
+    const donorAgg = {};
+    const nowMs = Date.now();
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const todayMs = startOfToday.getTime();
+    const weekMs = nowMs - (7 * 24 * 60 * 60 * 1000);
+    const monthMs = nowMs - (30 * 24 * 60 * 60 * 1000);
+
+    (donations || []).forEach(d => {
+        if (String(d.campaignId || d.campaign || "") !== String(campaignId)) return;
+        if (String(d.status || "").trim() !== "Verified") return;
+        const amt = Number(d.amount) || 0;
+        const parsedDt = parseDateValue(d.date);
+        const ts = parsedDt ? parsedDt.getTime() : 0;
+        if (ts >= todayMs) todayTotal += amt;
+        if (ts >= weekMs) weekTotal += amt;
+        if (ts >= monthMs) monthTotal += amt;
+
+        const isAnon = d.anonymous === true || String(d.anonymous).toUpperCase() === "TRUE";
+        const displayName = isAnon ? "Anonymous" : String(d.name || "Supporter").trim();
+        const key = isAnon ? ("anon:" + campaignId) : displayName.toLowerCase();
+        if (!donorAgg[key]) donorAgg[key] = { name: displayName, amount: 0 };
+        donorAgg[key].amount += amt;
+    });
+
+    const computedTopDonors = Object.values(donorAgg).sort((a, b) => b.amount - a.amount).slice(0, 5);
+
+    if (document.getElementById("todayDonation")) document.getElementById("todayDonation").innerText = "₹" + todayTotal;
+    if (document.getElementById("weekDonation")) document.getElementById("weekDonation").innerText = "₹" + weekTotal;
+    if (document.getElementById("monthDonation")) document.getElementById("monthDonation").innerText = "₹" + monthTotal;
 
     // Update Insights
     if (document.getElementById("viewCount")) document.getElementById("viewCount").innerText = views;
@@ -1780,12 +2023,13 @@ function loadAnalytics(campaignId){
     const donorBox = document.getElementById("topDonors");
     if(donorBox){
         donorBox.innerHTML = "";
-        if(c.topDonors && c.topDonors.length){
-            c.topDonors.forEach(d => {
-                donorBox.innerHTML += `<div><span>${d.name}</span><strong>₹${d.amount}</strong></div>`;
+        const donorsToShow = computedTopDonors.length ? computedTopDonors : (c.topDonors || []);
+        if(donorsToShow.length){
+            donorsToShow.forEach(d => {
+                donorBox.innerHTML += `<div><span>${escapeHtml(d.name)}</span><strong>₹${Number(d.amount) || 0}</strong></div>`;
             });
         } else {
-            donorBox.innerHTML = "<p style='color:#888;'>No donors yet.</p>";
+            donorBox.innerHTML = "<p style='color:#888;'>No verified donors yet.</p>";
         }
     }
 
@@ -1800,13 +2044,48 @@ function loadAnalytics(campaignId){
         }
         if(Array.isArray(parsedExpenses) && parsedExpenses.length){
             parsedExpenses.forEach(e => {
-                expenseBox.innerHTML += `<div><span>${e.title || e.item}</span><strong>₹${e.amount || e.cost}</strong></div>`;
+                expenseBox.innerHTML += `<div><span>${escapeHtml(e.title || e.item || "Item")}</span><strong>₹${Number(e.amount || e.cost) || 0}</strong></div>`;
             });
         } else {
             expenseBox.innerHTML = "<p style='color:#888;'>No expenses added.</p>";
         }
     }
 }
+
+document.getElementById("exportReport")?.addEventListener("click", () => {
+    function csvCell(v) {
+        let s = String(v === null || v === undefined ? "" : v);
+        if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+        return '"' + s.replace(/"/g, '""') + '"';
+    }
+    const rows = [
+        ["GiftBloom Creator Analytics Report", new Date().toLocaleString()],
+        [],
+        ["Campaign ID", "Gift Name", "Receiver", "Status", "Raised (INR)", "Target (INR)", "Donors", "Views", "Shares"],
+        ...campaigns.map(c => [
+            c.campaignId, c.giftName || c.gift, c.receiver, c.status,
+            Number(c.raised) || 0, Number(c.target) || 0,
+            Number(c.donors) || 0, Number(c.views) || 0, Number(c.shares) || 0
+        ]),
+        [],
+        ["Donation ID", "Campaign ID", "Donor Name", "Amount (INR)", "Status", "Transaction ID", "Verified By", "Date"],
+        ...(donations || []).map(d => [
+            d.id, d.campaignId,
+            (d.anonymous === true || String(d.anonymous).toUpperCase() === "TRUE") ? "Anonymous" : d.name,
+            Number(d.amount) || 0, d.status, d.transactionId || "", d.verifiedBy || "", d.verifiedDate || d.date || ""
+        ])
+    ];
+    const csv = rows.map(r => r.map(csvCell).join(",")).join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "giftbloom-report-" + new Date().toISOString().slice(0, 10) + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+});
 
 /*=====================================
       APP INITIALIZE
@@ -1859,12 +2138,18 @@ document.getElementById('hideAccountBtn')?.addEventListener('click', function() 
     }
 });
 
-document.getElementById('hideCampaignsBtn')?.addEventListener('click', function() {
-    const isConfirmed = confirm("Are you sure you want to hide all your active campaigns? They will be paused.");
-    if (isConfirmed) {
-        // Add your backend logic here
-        alert("All campaigns are now hidden.");
-        this.innerText = "Unhide All My Campaigns"; // Toggle text
+document.getElementById('hideCampaignsBtn')?.addEventListener('click', async function() {
+    const isConfirmed = confirm("Are you sure you want to hide all your active campaigns from public view?");
+    if (!isConfirmed) return;
+    const btn = this;
+    btn.disabled = true;
+    const result = await sendToBackend("hideAllUserCampaigns", { token: currentUser?.token || "" });
+    btn.disabled = false;
+    if (result && result.status === "Success") {
+        alert("✅ " + (result.message || "All active campaigns hidden."));
+        loadCampaigns();
+    } else {
+        alert("❌ " + ((result && result.message) || "Failed to hide campaigns."));
     }
 });
 
@@ -2384,8 +2669,8 @@ document.getElementById('deleteAccountBtn')?.addEventListener('click', async fun
       setPwdMsg("Please fill in all password fields.", "error");
       return;
     }
-    if (newPwd.length < 6) {
-      setPwdMsg("New password must be at least 6 characters.", "error");
+    if (newPwd.length < 8) {
+      setPwdMsg("New password must be at least 8 characters.", "error");
       return;
     }
     if (newPwd !== confPwd) {

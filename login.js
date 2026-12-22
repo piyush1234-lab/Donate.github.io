@@ -1,50 +1,33 @@
 /*=====================================
-      API ENDPOINT
+      API ENDPOINT & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    getAuthState,
+    saveUserAuth,
+    initMobileMenu,
+    initFloatingHearts
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser } = getAuthState();
 
-const isLoggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-
-if (isLoggedIn && currentUser && (currentUser.userId || currentUser.id) && (currentUser.role || "User") === "User") {
-    window.location.href = "dashboard(combined).html"; // Skip login screen
+function getSafeRedirectUrl(fallback = "dashboard(combined).html") {
+    const raw = (new URLSearchParams(window.location.search).get("redirect") || "").trim();
+    if (!raw) return fallback;
+    if (/^(https?:|\/\/|javascript:|vbscript:|data:)/i.test(raw)) return fallback;
+    if (!/^[a-zA-Z0-9._()\/?=&%-]+$/.test(raw)) return fallback;
+    return raw;
 }
 
+if (isLoggedIn && currentUser && (currentUser.role || "User") === "User") {
+    window.location.href = getSafeRedirectUrl(); // Skip login screen
+}
 
 /*=====================================
         MOBILE MENU & HEARTS
 =====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        menu.classList.toggle("show");
-    });
-}
-document.addEventListener("click", (e) => {
-    if (menu && !menu.contains(e.target) && menuBtn && !menuBtn.contains(e.target)) {
-        menu.classList.remove("show");
-    }
-});
-
-const hearts = document.querySelector(".hearts");
-if (hearts) {
-    for (let i = 0; i < 20; i++) {
-        let heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.fontSize = 12 + Math.random() * 18 + "px";
-        heart.style.animationDuration = 8 + Math.random() * 8 + "s";
-        heart.style.animationDelay = Math.random() * 5 + "s";
-        hearts.appendChild(heart);
-    }
-}
+initMobileMenu();
+initFloatingHearts(20);
 
 /*=====================================
       SHOW PASSWORD
@@ -131,17 +114,8 @@ if (form) {
                 }
 
                 const isFirstLogin = result.data?.isNewUser === true;
-                const primaryStorage = remember ? localStorage : sessionStorage;
-                const secondaryStorage = remember ? sessionStorage : localStorage;
-
-                // Clear opposite storage so stale sessions never conflict
-                secondaryStorage.removeItem("isLoggedIn");
-                secondaryStorage.removeItem("currentUser");
-                secondaryStorage.removeItem("isNewLogin");
-
-                primaryStorage.setItem("isLoggedIn", "true");
-                primaryStorage.setItem("currentUser", JSON.stringify(result.data));
-                primaryStorage.setItem("isNewLogin", isFirstLogin ? "true" : "false");
+                saveUserAuth(result.data, remember);
+                (remember ? localStorage : sessionStorage).setItem("isNewLogin", isFirstLogin ? "true" : "false");
                 localStorage.setItem("isNewLogin", isFirstLogin ? "true" : "false");
 
                 if (remember) {
@@ -152,7 +126,7 @@ if (form) {
 
                 // Show "Welcome ❤️" on first login, "Welcome back ❤️" afterwards
                 alert(isFirstLogin ? "Welcome ❤️" : "Welcome back ❤️");
-                window.location.href = "dashboard(combined).html";
+                window.location.href = getSafeRedirectUrl();
             } else {
                 alert("❌ " + result.message);
                 submitBtn.innerHTML = originalBtnText;
@@ -225,18 +199,18 @@ if (sendResetBtn) {
 
             if (result.status === "Success") {
                 if (resetMsg) {
-                    resetMsg.innerHTML = "✅ " + result.message;
+                    resetMsg.textContent = "✅ " + (result.message || "Reset link sent!");
                     resetMsg.style.color = "#0b8a38";
                 }
             } else {
                 if (resetMsg) {
-                    resetMsg.innerHTML = "❌ " + result.message;
+                    resetMsg.textContent = "❌ " + (result.message || "Unable to send reset link.");
                     resetMsg.style.color = "#d60000";
                 }
             }
         } catch (error) {
             if (resetMsg) {
-                resetMsg.innerHTML = "❌ Network Error. Please try again.";
+                resetMsg.textContent = "❌ Network Error. Please try again.";
                 resetMsg.style.color = "#d60000";
             }
         }

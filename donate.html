@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Donate | GiftBloom</title>
     <script src="loader.js"></script>
+    <script src="common.js"></script>
     <link rel="stylesheet" href="donate.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,20 +13,6 @@
 </head>
 
 <body>
-    <!-- Maintenance Mode Check -->
-    <script>
-        const siteSettings = JSON.parse(localStorage.getItem("adminSettings")) || {};
-        if (siteSettings.maintenance) {
-            document.body.innerHTML = `
-                <div style="display:flex; flex-direction:column; justify-content:center; align-items:center; height:100vh; background:linear-gradient(135deg,#FFF7FB,#FFEAF4,#F8ECFF); font-family:'Poppins',sans-serif; text-align:center; padding: 20px;">
-                    <h1 style="color:#ff4d8d; font-size:45px; margin-bottom: 10px;">🛠 Site Under Maintenance</h1>
-                    <p style="color:#666; font-size:18px; max-width: 500px;">We are currently upgrading GiftBloom to serve you better. Donations are temporarily paused. Please check back shortly!</p>
-                </div>
-            `;
-            window.stop(); 
-        }
-    </script>
-
     <div class="hearts"></div>
 
     <!-- ==========================

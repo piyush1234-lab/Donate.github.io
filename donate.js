@@ -1,41 +1,62 @@
 /*=====================================
-      API & ROUTING CONFIGURATION
+      API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    DEFAULT_QR_IMAGE,
+    safeJsonParse,
+    getDriveImageUrl,
+    getAuthState,
+    initFloatingHearts,
+    loadSiteSettings,
+    apiPost
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
-
-if ((!isPersistentLogin && !isSessionLogin) || !currentUser || (!currentUser.userId && !currentUser.id)) {
-    alert("You must be logged in to view this page.");
-    window.location.href = "login.html";
-}
-
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
 // Get Campaign ID from URL query parameters (e.g. donate.html?id=GBC123456)
 const urlParams = new URLSearchParams(window.location.search);
 const campaignId = urlParams.get('id');
 
+if (!isLoggedIn || !currentUser || (!currentUser.userId && !currentUser.id)) {
+    alert("You must be logged in to donate.");
+    window.location.href = "login.html?redirect=" + encodeURIComponent("donate.html" + (campaignId ? ("?id=" + campaignId) : ""));
+}
+
 let activeCampaign = null;
 
 /*=====================================
-        FLOATING HEARTS
+        FLOATING HEARTS & SETTINGS
 =====================================*/
-const heartsContainer = document.querySelector(".hearts");
-if (heartsContainer) {
-    for (let i = 0; i < 18; i++) {
-        let heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.fontSize = (12 + Math.random() * 18) + "px";
-        heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-        heart.style.animationDelay = (Math.random() * 5) + "s";
-        heartsContainer.appendChild(heart);
-    }
+initFloatingHearts(18);
+
+(async function checkDonationAvailability() {
+    try {
+        const settings = await loadSiteSettings();
+        if (settings && settings.allowDonation === false) {
+            const btn = document.getElementById("submitDonation");
+            if (btn) {
+                btn.disabled = true;
+                btn.innerText = "⛔ Donations Paused";
+            }
+            const card = document.querySelector(".donate-card");
+            if (card) {
+                const notice = document.createElement("div");
+                notice.style.cssText = "background:#fff0f6;border:1px solid #ff8fb8;color:#c2185b;padding:12px 14px;border-radius:12px;margin-bottom:14px;font-size:13.5px;font-weight:600;text-align:center;";
+                notice.textContent = "⛔ Public donations are temporarily paused by the administrator.";
+                card.prepend(notice);
+            }
+        }
+    } catch (e) {}
+})();
+
+// Pre-fill donor info when logged in
+if (currentUser) {
+    const nameEl = document.getElementById("donorName");
+    const emailEl = document.getElementById("donorEmail");
+    if (nameEl && !nameEl.value) nameEl.value = currentUser.name || "";
+    if (emailEl && !emailEl.value) emailEl.value = currentUser.email || "";
 }
 
 /*=====================================
@@ -101,8 +122,10 @@ function renderCampaignDetails(data) {
     document.getElementById("campaignCreator").textContent = "By " + (data.creatorName || data.creator || "Anonymous");
 
     // Display Campaign Image
-    if (data.image || data.giftImageUrl || data.giftImageBase64) {
-        document.getElementById("campaignImage").src = data.image || data.giftImageUrl || data.giftImageBase64;
+    const campImgEl = document.getElementById("campaignImage");
+    if (campImgEl) {
+        campImgEl.src = getDriveImageUrl(data.image || data.giftImageUrl || data.giftImageBase64, 1000, DEFAULT_GIFT_IMAGE);
+        campImgEl.onerror = () => { campImgEl.onerror = null; campImgEl.src = DEFAULT_GIFT_IMAGE; };
     }
 
     // Progress Bar
@@ -119,16 +142,24 @@ function renderCampaignDetails(data) {
     if (data.upiId) {
         document.getElementById("upiId").value = data.upiId;
     }
-    if (data.qrImageUrl || data.qrImageBase64 || data.qrImage) {
-        document.getElementById("qrImage").src = data.qrImageUrl || data.qrImageBase64 || data.qrImage;
+    const qrImgEl = document.getElementById("qrImage");
+    const qrSrc = data.qrImageUrl || data.qrImageBase64 || data.qrImage || "";
+    if (qrImgEl && qrSrc) {
+        qrImgEl.src = getDriveImageUrl(qrSrc, 800, DEFAULT_QR_IMAGE);
+        qrImgEl.onerror = () => { qrImgEl.onerror = null; qrImgEl.src = DEFAULT_QR_IMAGE; };
     }
 
-    // NEW: Show Message box ONLY if campaign allows it
+    // Show Message box ONLY if campaign allows it
     const msgSection = document.getElementById("messageSection");
-    if (data.receiveMessages === "Yes" || data.receiveMessages === "TRUE" || data.receiveMessages === true) {
-        msgSection.style.display = "block";
-    } else {
-        msgSection.style.display = "none";
+    const allowMsg = data.receiveMessages === "Yes" || data.receiveMessages === "yes" ||
+        String(data.receiveMessages).toUpperCase() === "TRUE" || data.receiveMessages === true;
+    msgSection.style.display = allowMsg ? "block" : "none";
+
+    // Disable donations if campaign is not Active
+    const submitBtn = document.getElementById("submitDonation");
+    if (submitBtn && data.status && data.status !== "Active") {
+        submitBtn.disabled = true;
+        submitBtn.innerText = data.status === "Completed" ? "🎉 Goal Reached" : "⛔ Campaign Unavailable";
     }
 }
 
@@ -198,57 +229,61 @@ document.getElementById("submitDonation").onclick = async () => {
     }
 
     const submitBtn = document.getElementById("submitDonation");
-    submitBtn.innerText = "⏳ Processing Donation...";
+    const originalBtnText = submitBtn.innerText;
+    submitBtn.innerText = "⏳ Recording Donation...";
     submitBtn.disabled = true;
 
-    const donationId = "GBD" + Date.now().toString().slice(-8);
+    const donationData = {
+        campaignId: campaignId,
+        donorName: anonymous ? "Anonymous" : name,
+        donorEmail: email,
+        amount: selectedAmount,
+        message: message,
+        anonymous: anonymous,
+        token: authToken || currentUser?.token || ""
+    };
 
-    const donationPayload = {
-        action: "recordDonation",
-        data: {
-            donationId: donationId,
+    try {
+        const result = await apiPost("recordDonation", donationData);
+        if (!result || result.status !== "Success") {
+            throw new Error((result && result.message) || "Failed to record donation.");
+        }
+
+        const serverDonationId = (result.data && result.data.donationId) || ("GBD" + Date.now().toString().slice(-8));
+        const donations = safeJsonParse(localStorage.getItem("donations"), []) || [];
+        donations.push({
+            id: serverDonationId,
+            donationId: serverDonationId,
             campaignId: campaignId,
-            donorName: anonymous ? "Anonymous" : name,
+            donorName: donationData.donorName,
             donorEmail: email,
             amount: selectedAmount,
             message: message,
             anonymous: anonymous,
             status: "Pending",
-            token: currentUser?.token || "",
-            timestamp: new Date().toISOString()
-        }
-    };
-
-    // Save locally for instant offline availability
-    const donations = JSON.parse(localStorage.getItem("donations")) || [];
-    donations.push(donationPayload.data);
-    localStorage.setItem("donations", JSON.stringify(donations));
-
-    // Send donation details to Google Apps Script Backend
-    try {
-        await fetch(API_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(donationPayload)
+            date: new Date().toLocaleDateString()
         });
-    } catch (err) {
-        console.warn("Could not sync donation immediately with server, saved locally.", err);
-    }
+        localStorage.setItem("donations", JSON.stringify(donations));
 
-    // Update UI State to Success
-    document.querySelector(".payment-box").style.display = "none";
-    submitBtn.style.display = "none";
-    document.querySelector(".payment-check").style.display = "none";
-    
-    document.getElementById("successCard").classList.remove("hidden");
-    document.getElementById("donationId").innerText = donationId;
+        // Update UI State to Success ONLY AFTER server confirms
+        document.querySelector(".payment-box").style.display = "none";
+        submitBtn.style.display = "none";
+        document.querySelector(".payment-check").style.display = "none";
+
+        document.getElementById("successCard").classList.remove("hidden");
+        document.getElementById("donationId").innerText = serverDonationId;
+    } catch (err) {
+        alert("❌ " + (err.message || "Could not submit donation. Please check your connection and try again."));
+        submitBtn.innerText = originalBtnText;
+        submitBtn.disabled = false;
+    }
 };
 
 /*=====================================
         NAVIGATION BUTTONS
 =====================================*/
 document.getElementById("backCampaign").onclick = () => {
-    window.location.href = `campaigns.html?id=${campaignId}`;
+    window.location.href = `campaigns.html?id=${encodeURIComponent(campaignId || "")}`;
 };
 
 document.getElementById("goDashboard").onclick = () => {

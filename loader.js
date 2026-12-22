@@ -9,12 +9,13 @@
     "use strict";
 
     /* 1. DETECT PAGE & NAVIGATION TYPE */
-    const path = (window.location.pathname || "").toLowerCase();
+    const cleanPath = (window.location.pathname || "").toLowerCase().replace(/\/+$/, "");
+    const lastSeg = cleanPath.split("/").pop() || "";
     const isIndexPage =
-        path === "/" ||
-        path.endsWith("/") ||
-        path.endsWith("/index.html") ||
-        path.endsWith("/index.htm");
+        cleanPath === "" ||
+        lastSeg === "index.html" ||
+        lastSeg === "index.htm" ||
+        lastSeg === "donate.github.io";
 
     function isManualPageReload() {
         try {
@@ -439,6 +440,8 @@
         getAllCampaigns: "Loading campaigns...",
         getCampaignById: "Loading campaign details...",
         createCampaign: "Publishing campaign...",
+        updateCampaign: "Saving campaign changes...",
+        hideAllUserCampaigns: "Hiding active campaigns...",
         deleteCampaign: "Deleting campaign...",
         deleteAllUserCampaigns: "Deleting all campaigns...",
         updateCampaignStatus: "Updating campaign status...",
@@ -469,9 +472,15 @@
         makeUserAdmin: "Promoting user to Admin...",
         removeAdminAccess: "Removing Admin access...",
         updateUserStatus: "Updating user status...",
+        updateUserState: "Saving location...",
         deleteUser: "Deleting account...",
+        submitReport: "Submitting report...",
         resolveReport: "Resolving report...",
         deleteReport: "Deleting report...",
+        sendCampaignMessage: "Sending message...",
+        getCampaignThread: "Loading conversation...",
+        getMyCampaignThreads: "Loading inbox...",
+        updateSiteSettings: "Saving system settings...",
         sendAdminEmail: "Sending email...",
         sendBulkEmail: "Sending broadcast email...",
         notifyAdminsPinChange: "Notifying admins...",
@@ -503,7 +512,10 @@
                     // Never show loader for background view pings, OTP cancel, or Chatbot AI replies
                     if (
                         actionName === "incrementCampaignView" ||
+                        actionName === "incrementCampaignShare" ||
                         actionName === "cancelProfileChange" ||
+                        actionName === "getSiteSettings" ||
+                        actionName === "getUserGreeting" ||
                         actionName === "askAI"
                     ) {
                         return nativeFetch(...args);

@@ -1,15 +1,18 @@
 /*=====================================
-        STRICT LOGIN CHECK 
+        STRICT LOGIN & SHARED HELPERS
 =====================================*/
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const {
+    safeJsonParse,
+    getAuthState,
+    initMobileMenu,
+    initFloatingHearts
+} = window.GiftBloom;
 
-if ((!isPersistentLogin && !isSessionLogin) || !currentUser || (!currentUser.userId && !currentUser.id)) {
+const { isLoggedIn, user: currentUser } = getAuthState();
+
+if (!isLoggedIn || !currentUser || (!currentUser.userId && !currentUser.id)) {
     alert("You must be logged in to view this page.");
-    window.location.href = "login.html";
+    window.location.href = "login.html?redirect=" + encodeURIComponent("expenses.html");
 }
 
 /*=====================================
@@ -23,14 +26,12 @@ const EXPENSE_TIME_KEY = "expenseTime_" + activeUserId;
 /*=====================================
       CHAIN VERIFICATION & LOAD DRAFT
 =====================================*/
-const campaign = JSON.parse(localStorage.getItem(DRAFT_KEY));
+const campaign = safeJsonParse(localStorage.getItem(DRAFT_KEY), null);
 
-// 🔥 FIX: Enforce the strict chain. If they didn't come from create.html, kick them back.
 if (!campaign) {
     alert("Security Check: No active campaign draft found. Please start from step 1.");
     window.location.href = "create.html?new=true";
 } else {
-    // Load the summary data visually
     const initialTarget = Number(campaign.target || campaign.targetAmount) || 0;
     if (document.getElementById("giftName")) document.getElementById("giftName").innerText = campaign.gift || campaign.giftName || "Unknown Gift";
     if (document.getElementById("receiver")) document.getElementById("receiver").innerText = campaign.receiver || "Unknown";
@@ -43,50 +44,15 @@ if (!campaign) {
 =====================================*/
 let savedTime = localStorage.getItem(EXPENSE_TIME_KEY);
 if (savedTime) {
-    let hoursPassed = (Date.now() - parseInt(savedTime)) / (1000 * 60 * 60);
+    let hoursPassed = (Date.now() - parseInt(savedTime, 10)) / (1000 * 60 * 60);
     if (hoursPassed > 6) {
         localStorage.removeItem(EXPENSES_KEY);
         localStorage.removeItem(EXPENSE_TIME_KEY);
     }
 }
 
-/*=====================================
-        MOBILE MENU
-=====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        menu.classList.toggle("show");
-    });
-
-    document.querySelectorAll("#menu a").forEach(link => {
-        link.addEventListener("click", () => menu.classList.remove("show"));
-    });
-
-    document.addEventListener("click", (e) => {
-        if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
-            menu.classList.remove("show");
-        }
-    });
-}
-
-/*=====================================
-      FLOATING HEARTS
-=====================================*/
-const hearts = document.querySelector(".hearts");
-for (let i = 0; i < 18; i++) {
-    let heart = document.createElement("div");
-    heart.className = "heart";
-    heart.innerHTML = "❤";
-    heart.style.left = Math.random() * 100 + "vw";
-    heart.style.fontSize = 12 + Math.random() * 18 + "px";
-    heart.style.animationDuration = 8 + Math.random() * 8 + "s";
-    heart.style.animationDelay = Math.random() * 5 + "s";
-    if (hearts) hearts.appendChild(heart);
-}
+initMobileMenu();
+initFloatingHearts(18);
 
 /*=====================================
       EXPENSE VARIABLES
@@ -194,11 +160,12 @@ function attachPrice(input) {
 
 function addExpenseRow(itemName = "", itemAmount = "") {
     if (!expenseContainer) return;
+    const { escapeAttr } = window.GiftBloom;
     const row = document.createElement("div");
     row.className = "expense-row";
     row.innerHTML = `
-        <input type="text" class="item" placeholder="Expense Name" value="${itemName}">
-        <input type="number" class="price" placeholder="Amount" value="${itemAmount}">
+        <input type="text" class="item" placeholder="Expense Name" value="${escapeAttr(itemName)}">
+        <input type="number" class="price" placeholder="Amount" value="${escapeAttr(itemAmount)}">
         <button class="delete" type="button" tabindex="-1">🗑</button>
     `;
     expenseContainer.appendChild(row);

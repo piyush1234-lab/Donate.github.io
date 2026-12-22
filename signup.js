@@ -1,52 +1,42 @@
 /*=====================================
-      GIFTBLOOM API CONNECTION
+      GIFTBLOOM API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    getAuthState,
+    initMobileMenu,
+    initFloatingHearts,
+    loadSiteSettings
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
-const isLoggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
+const { isLoggedIn, user: currentUser } = getAuthState();
 
-if (isLoggedIn && currentUser && (currentUser.userId || currentUser.id)) {
+if (isLoggedIn && currentUser) {
     window.location.href = "dashboard(combined).html"; // Skip signup screen if already logged in
 }
 
 /*=====================================
-        MOBILE MENU
+        MOBILE MENU & HEARTS
 =====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
+initMobileMenu();
+initFloatingHearts(20);
 
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        menu.classList.toggle("show");
-    });
-}
-
-document.addEventListener("click", (e) => {
-    if (menu && !menu.contains(e.target) && menuBtn && !menuBtn.contains(e.target)) {
-        menu.classList.remove("show");
-    }
-});
-
-/*=====================================
-      FLOATING HEARTS
-=====================================*/
-const hearts = document.querySelector(".hearts");
-if (hearts) {
-    for (let i = 0; i < 20; i++) {
-        let heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.fontSize = (12 + Math.random() * 18) + "px";
-        heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-        heart.style.animationDelay = (Math.random() * 5) + "s";
-        hearts.appendChild(heart);
-    }
-}
+(async function checkSignupAvailability() {
+    try {
+        const settings = await loadSiteSettings();
+        if (settings && settings.allowSignup === false) {
+            const formEl = document.getElementById("signupForm");
+            if (formEl) {
+                const banner = document.createElement("div");
+                banner.style.cssText = "background:#fff0f6;border:1px solid #ff8fb8;color:#c2185b;padding:12px 14px;border-radius:12px;margin-bottom:14px;font-size:13.5px;font-weight:600;text-align:center;";
+                banner.textContent = "⛔ New registrations are temporarily paused by the administrator.";
+                formEl.prepend(banner);
+                const btn = formEl.querySelector("button[type='submit']");
+                if (btn) btn.disabled = true;
+            }
+        }
+    } catch (e) {}
+})();
 
 /*=====================================
       SHOW / HIDE PASSWORD

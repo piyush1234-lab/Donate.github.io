@@ -1,37 +1,24 @@
 /*=====================================
-    GIFTBLOOM API CONNECTION
+    GIFTBLOOM API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    safeJsonParse,
+    getDriveImageUrl,
+    getAuthState,
+    initFloatingHearts,
+    apiPost
+} = window.GiftBloom;
 
-/*=====================================
-        STRICT LOGIN CHECK 
-=====================================*/
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
-if ((!isPersistentLogin && !isSessionLogin) || !currentUser || (!currentUser.userId && !currentUser.id)) {
+if (!isLoggedIn || !currentUser || (!currentUser.userId && !currentUser.id)) {
     alert("You must be logged in to view this page.");
     window.location.href = "login.html";
 }
 
-
-/*=====================================
-        FLOATING HEARTS
-=====================================*/
-const hearts = document.querySelector(".hearts");
-for (let i = 0; i < 20; i++) {
-    const heart = document.createElement("div");
-    heart.className = "heart";
-    heart.innerHTML = "❤";
-    heart.style.left = Math.random() * 100 + "vw";
-    heart.style.fontSize = (12 + Math.random() * 20) + "px";
-    heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-    heart.style.animationDelay = (Math.random() * 5) + "s";
-    if (hearts) hearts.appendChild(heart);
-}
+initFloatingHearts(20);
 
 /*=====================================
       GLOBAL VARIABLES
@@ -104,32 +91,15 @@ function renderCampaignDetails() {
     document.getElementById("receiver").innerText = currentCampaignData.receiver || "Someone Special";
     document.getElementById("campaignId").innerText = currentCampaignId;
 
-    // Load Image (Base64 from cache or Google Drive URL from backend)
     const imgElement = document.getElementById("giftImage");
-    if (currentCampaignData.giftImageBase64) {
-        imgElement.src = currentCampaignData.giftImageBase64; 
-    } else if (currentCampaignData.giftImageUrl || currentCampaignData.image) {
-        let displayImage = (currentCampaignData.giftImageUrl || currentCampaignData.image || "").trim();
-        if (displayImage.includes("drive.google.com")) {
-            let fileId = "";
-            if (displayImage.includes("/file/d/")) {
-                fileId = displayImage.split("/file/d/")[1].split("/")[0];
-            } else if (displayImage.includes("id=")) {
-                fileId = displayImage.split("id=")[1].split("&")[0];
-            }
-            if (fileId) {
-                displayImage = `https://drive.google.com/thumbnail?id=${fileId}&sz=w1000`;
-            }
-        }
-        imgElement.src = displayImage;
-    } else {
-        imgElement.src = "images/default-gift.png";
+    if (imgElement) {
+        const rawImg = currentCampaignData.giftImageBase64 || currentCampaignData.giftImageUrl || currentCampaignData.image || "";
+        imgElement.src = getDriveImageUrl(rawImg, 1000, DEFAULT_GIFT_IMAGE);
+        imgElement.onerror = () => { imgElement.onerror = null; imgElement.src = DEFAULT_GIFT_IMAGE; };
     }
 
-    // Construct the Public Share Link
-    const baseURL = window.location.href.substring(0, window.location.href.lastIndexOf('/'));
-    campaignLink = baseURL + "/campaigns.html?id=" + currentCampaignId;
-    
+    const baseURL = window.location.href.substring(0, window.location.href.lastIndexOf("/"));
+    campaignLink = baseURL + "/campaigns.html?id=" + encodeURIComponent(currentCampaignId);
     document.getElementById("campaignLink").value = campaignLink;
 }
 
@@ -168,11 +138,13 @@ document.getElementById("shareBtn").onclick = async () => {
                 text: text,
                 url: campaignLink
             });
+            apiPost("incrementCampaignShare", { campaignId: currentCampaignId }).catch(() => {});
         } catch (err) {
             console.log("User cancelled share or error:", err);
         }
     } else {
         navigator.clipboard.writeText(campaignLink);
+        apiPost("incrementCampaignShare", { campaignId: currentCampaignId }).catch(() => {});
         alert("Native sharing is not supported on this browser.\nCampaign link copied to clipboard instead!");
     }
 };
@@ -182,7 +154,7 @@ document.getElementById("shareBtn").onclick = async () => {
 =====================================*/
 document.getElementById("viewBtn").onclick = () => {
     if (currentCampaignId) {
-        window.location.href = "campaigns.html?id=" + currentCampaignId;
+        window.location.href = "campaigns.html?id=" + encodeURIComponent(currentCampaignId);
     }
 };
 

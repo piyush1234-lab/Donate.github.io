@@ -1,18 +1,21 @@
 /*=====================================
-      GIFTBLOOM API CONNECTION
+      GIFTBLOOM API & SHARED HELPERS
 =====================================*/
-// Keeping the API URL here for reference, but it will be used in the final publish page instead!
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    getDriveImageUrl,
+    getAuthState,
+    updateNavbar,
+    initMobileMenu,
+    initFloatingHearts,
+    apiPost
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
-if ((!isPersistentLogin && !isSessionLogin) || !currentUser || (!currentUser.userId && !currentUser.id)) {
+if (!isLoggedIn || !currentUser || (!currentUser.userId && !currentUser.id)) {
     alert("You must be logged in to view this page.");
-    window.location.href = "login.html";
+    window.location.href = "login.html?redirect=" + encodeURIComponent("create.html");
 }
 
 /*=====================================
@@ -81,66 +84,16 @@ async function detectUserLocation() {
 
 // Silently sends the detected state to the backend to fill Users column H
 function syncStateToBackend(state) {
-    fetch(API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({
-            action: "updateUserState",
-            data: { userId: currentDraftUserId, state: state }
-        })
-    }).catch(e => console.log("⚠️ Failed to sync state to backend:", e.message));
+    if (!authToken || !state) return;
+    apiPost("updateUserState", { token: authToken, state: state })
+        .catch(e => console.log("⚠️ Failed to sync state to backend:", e.message));
 }
 
 /*=====================================
-        MOBILE MENU
+        MOBILE MENU & AUTH NAVBAR
 =====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if(menuBtn && menu){
-    menuBtn.addEventListener("click",(e)=>{
-        e.stopPropagation();
-        menu.classList.toggle("show");
-    });
-    document.querySelectorAll("#menu a").forEach(link=>{
-        link.addEventListener("click",()=>{
-            menu.classList.remove("show");
-        });
-    });
-    document.addEventListener("click",(e)=>{
-        if(!menu.contains(e.target) && !menuBtn.contains(e.target)){
-            menu.classList.remove("show");
-        }
-    });
-}
-
-/*=====================================
-        DYNAMIC AUTH MENU
-=====================================*/
-function updateNavbar() {
-    const isLoggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-    const menu = document.getElementById("menu");
-
-    if (!menu) return;
-
-    if (isLoggedIn) {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html?sort=MyCampaigns">My Campaigns</a></li>
-            <li><a href="dashboard(combined).html">Dashboard</a></li>
-            <li><a class="signup" href="dashboard(combined).html?target=profile">Profile</a></li>
-        `;
-    } else {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html">Campaigns</a></li>
-            <li><a href="login.html">Login</a></li>
-            <li><a class="signup" href="signup.html">Sign Up</a></li>
-        `;
-    }
-}
-
 updateNavbar();
+initMobileMenu();
 
 
 /*=====================================
@@ -191,17 +144,25 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 3. Load data
     if (editData !== null) {
-        savedCampaign = JSON.parse(editData);
+        try {
+            savedCampaign = JSON.parse(editData);
+        } catch (e) {
+            savedCampaign = null;
+        }
+    }
+
+    if (savedCampaign) {
+        const isEditingExisting = Boolean(savedCampaign.isEdit || localStorage.getItem("editingIndex") || localStorage.getItem("editCampaignId"));
         let mainTitle = document.querySelector("h1");
         if (mainTitle) {
-            mainTitle.innerText = "📝 Continue Draft";
+            mainTitle.innerText = isEditingExisting ? "✏️ Edit Campaign" : "📝 Continue Draft";
         }
-        
-        // Restore cropped images from draft
-        finalCroppedGift = savedCampaign.giftImageBase64 || "";
-        finalCroppedQR = savedCampaign.qrImageBase64 || "";
+
+        // Restore images from draft or existing Drive URLs
+        finalCroppedGift = savedCampaign.giftImageBase64 || savedCampaign.giftImageUrl || "";
+        finalCroppedQR = savedCampaign.qrImageBase64 || savedCampaign.qrImageUrl || "";
         isUpiQr = savedCampaign.upiId ? true : false;
-    } 
+    }
 
     // 4. Fill the Form Fields
     const idField = document.getElementById("campaignId");
@@ -210,28 +171,64 @@ document.addEventListener("DOMContentLoaded", () => {
     if (savedCampaign) {
         if (idField) idField.value = savedCampaign.campaignId || generateCampaignId();
         if (ownerIdField) ownerIdField.value = savedCampaign.ownerId || currentDraftUserId;
-        
+
         if (document.getElementById("giftName")) document.getElementById("giftName").value = savedCampaign.gift || "";
         if (document.getElementById("receiver")) document.getElementById("receiver").value = savedCampaign.receiver || "";
         if (document.getElementById("creator")) document.getElementById("creator").value = savedCampaign.creator || "";
-        if (document.getElementById("occasion")) document.getElementById("occasion").value = savedCampaign.occasion || "Birthday";
-        if (document.getElementById("category")) document.getElementById("category").value = savedCampaign.category || "Soft Toy";
-        if (document.getElementById("target")) document.getElementById("target").value = savedCampaign.target || "";
+
+        const occSel = document.getElementById("occasion");
+        if (occSel) {
+            const occVal = savedCampaign.occasion || "Birthday";
+            const hasOccOpt = Array.from(occSel.options).some(o => o.value === occVal);
+            if (hasOccOpt) {
+                occSel.value = occVal;
+            } else {
+                occSel.value = "Other";
+                if (document.getElementById("otherOccasionBox")) document.getElementById("otherOccasionBox").style.display = "block";
+                if (document.getElementById("otherOccasion")) document.getElementById("otherOccasion").value = occVal;
+            }
+        }
+
+        const catSel = document.getElementById("category");
+        if (catSel) {
+            const catVal = savedCampaign.category || "Soft Toy";
+            const hasCatOpt = Array.from(catSel.options).some(o => o.value === catVal);
+            if (hasCatOpt) {
+                catSel.value = catVal;
+            } else {
+                catSel.value = "Other";
+                if (document.getElementById("otherCategoryBox")) document.getElementById("otherCategoryBox").style.display = "block";
+                if (document.getElementById("otherCategory")) document.getElementById("otherCategory").value = catVal;
+            }
+        }
+
+        if (document.getElementById("target")) document.getElementById("target").value = savedCampaign.target || savedCampaign.targetAmount || "";
         if (document.getElementById("targetDate")) document.getElementById("targetDate").value = savedCampaign.targetDate || "";
         if (document.getElementById("story")) document.getElementById("story").value = savedCampaign.story || "";
-        
-        if (savedCampaign.occasion === "Other" && document.getElementById("otherOccasionBox")) {
-            document.getElementById("otherOccasionBox").style.display = "block";
+
+        if (finalCroppedGift && typeof giftPreview !== "undefined" && giftPreview) {
+            giftPreview.src = getDriveImageUrl(finalCroppedGift);
+            giftPreview.style.display = "block";
         }
-        if (savedCampaign.category === "Other" && document.getElementById("otherCategoryBox")) {
-            document.getElementById("otherCategoryBox").style.display = "block";
+        if (finalCroppedQR && typeof qrPreview !== "undefined" && qrPreview) {
+            qrPreview.src = getDriveImageUrl(finalCroppedQR);
+            qrPreview.style.display = "block";
+        }
+        if (savedCampaign.upiId && typeof upiDisplay !== "undefined" && upiDisplay) {
+            upiDisplay.dataset.cleanUpi = savedCampaign.upiId;
+            upiDisplay.innerText = "✅ Verified UPI ID: " + savedCampaign.upiId;
+            upiDisplay.style.color = "#0b8a38";
+            upiDisplay.style.display = "block";
         }
 
-        if (savedCampaign.receiveMessages === "no") {
+        const rmVal = savedCampaign.receiveMessages;
+        if (rmVal === "no" || rmVal === false || String(rmVal).toUpperCase() === "FALSE") {
             const noRadio = document.querySelector('input[name="receiveMessages"][value="no"]');
-            if(noRadio) noRadio.checked = true;
+            if (noRadio) noRadio.checked = true;
+        } else {
+            const yesRadio = document.querySelector('input[name="receiveMessages"][value="yes"]');
+            if (yesRadio) yesRadio.checked = true;
         }
-
     } else {
         // Blank slate
         if (idField) idField.value = generateCampaignId();
@@ -575,12 +572,19 @@ document.getElementById("nextBtn").addEventListener("click", () => {
     const uniqueOwnerId = document.getElementById("visibleOwnerId").value;
     const receiveMessages = document.querySelector('input[name="receiveMessages"]:checked').value;
 
-    if(!gift || !receiver || !creator || !target || !date || !story) {
-        alert("Please fill all required fields.");
+    const finalOccasion = occasion === "Other" ? (document.getElementById("otherOccasion")?.value.trim() || "") : occasion;
+    const finalCategory = category === "Other" ? (document.getElementById("otherCategory")?.value.trim() || "") : category;
+
+    if(!gift || !receiver || !creator || !target || Number(target) <= 0 || !date || !story || !finalOccasion || !finalCategory) {
+        alert("Please fill all required fields with a valid target amount.");
         return;
     }
 
     if (!finalCroppedGift) { alert("Gift image is required."); return; }
+    if (typeof window.giftImageApproved === "function" && !window.giftImageApproved()) {
+        alert("Please wait for your gift image verification to complete.");
+        return;
+    }
     if (!finalCroppedQR) { alert("QR image is required to receive donations."); return; }
     if (!isUpiQr) { alert("Valid UPI QR code is required."); return; }
 
@@ -591,27 +595,34 @@ document.getElementById("nextBtn").addEventListener("click", () => {
     nextBtn.innerHTML = "Saving Draft... ⏳";
     nextBtn.disabled = true;
 
+    const isEditingExisting = Boolean(
+        (savedCampaign && savedCampaign.isEdit) ||
+        localStorage.getItem("editingIndex") ||
+        localStorage.getItem("editCampaignId")
+    );
+
     // Bundle the data (Aligned with the database columns for later use)
     const draftData = {
         campaignId: campaignId,
         ownerId: uniqueOwnerId,
+        isEdit: isEditingExisting,
         creator: creator,
         gift: gift,
         receiver: receiver,
-        occasion: occasion === "Other" ? document.getElementById("otherOccasion").value.trim() : occasion,
-        category: category === "Other" ? document.getElementById("otherCategory").value.trim() : category,
+        occasion: finalOccasion,
+        category: finalCategory,
         target: target,
         targetDate: date,
         story: story,
         receiveMessages: receiveMessages,
-        giftImageBase64: finalCroppedGift, 
-        qrImageBase64: finalCroppedQR, 
+        giftImageBase64: finalCroppedGift,
+        qrImageBase64: finalCroppedQR,
         upiId: extractedUpiId,
-        status: "Active",
-        adminApproved: "Pending",
-        raised: 0,
-        donors: 0,
-        createdAt: new Date().toLocaleString()
+        status: (savedCampaign && savedCampaign.status) || "Active",
+        adminApproved: (savedCampaign && savedCampaign.adminApproved) || "Pending",
+        raised: (savedCampaign && savedCampaign.raised) || 0,
+        donors: (savedCampaign && savedCampaign.donors) || 0,
+        createdAt: (savedCampaign && savedCampaign.createdAt) || new Date().toLocaleString()
     };
 
     // Save strictly to this specific user's ID
@@ -734,7 +745,14 @@ document.getElementById("nextBtn").addEventListener("click", () => {
   };
 
   document.addEventListener('DOMContentLoaded', function () {
-    if (finalCroppedGift) runGiftCheck(finalCroppedGift);
+    if (!finalCroppedGift) return;
+    if (finalCroppedGift.indexOf('data:image') === 0) {
+      runGiftCheck(finalCroppedGift);
+    } else if (/^https?:\/\//i.test(finalCroppedGift)) {
+      approved = true;
+      nextBtnEl.disabled = false;
+      setStatus('\u2705 Existing verified gift image kept', '#2e7d32');
+    }
   });
 
   lock();

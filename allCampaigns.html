@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Manage Campaigns | GiftBloom</title>
     <script src="loader.js"></script>
+    <script src="common.js"></script>
     <link rel="stylesheet" href="allCampaigns.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap" rel="stylesheet">
 </head>
@@ -35,7 +36,6 @@
         <div class="filter-tabs">
             <button class="tab-btn active" id="tab-Active" onclick="changeTab('Active')">🟢 Live</button>
             <button class="tab-btn" id="tab-Completed" onclick="changeTab('Completed')">🎉 Completed</button>
-            <button class="tab-btn" id="tab-Blocked" onclick="changeTab('Blocked')">🚫 Blocked</button>
         </div>
 
         <select id="campaignSort" onchange="renderCampaigns()">

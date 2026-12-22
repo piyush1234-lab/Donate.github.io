@@ -1,18 +1,21 @@
 /*=====================================
-    GIFTBLOOM API CONNECTION
+    GIFTBLOOM API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    escapeHtml,
+    escapeAttr,
+    getDriveImageUrl,
+    getAuthState,
+    updateNavbar,
+    initMobileMenu
+} = window.GiftBloom;
 
-/*=====================================
-    LOGIN STATUS & USER DATA
-=====================================*/
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isLoggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser } = getAuthState();
 
-let currentTab = "Active"; // Tracks Live, Completed, or Blocked
-let globalCampaignsData = []; // Will hold the data from the cloud
+let currentTab = "Active"; // Live or Completed
+let globalCampaignsData = [];
 
 /*=====================================
     INITIALIZE DROPDOWN & URL CHECK
@@ -27,7 +30,9 @@ if (sortDropdown) {
     `;
 
     const urlParams = new URLSearchParams(window.location.search);
-    const directSort = urlParams.get('sort');
+    const directSort = urlParams.get("sort");
+    const directTab = urlParams.get("tab");
+    if (directTab === "Completed") currentTab = "Completed";
 
     if (directSort === "MyCampaigns") {
         if (!isLoggedIn || !currentUser) {
@@ -39,7 +44,7 @@ if (sortDropdown) {
     } else if (directSort === "Trending" || directSort === "All") {
         sortDropdown.value = directSort;
     } else {
-        sortDropdown.value = "Trending"; 
+        sortDropdown.value = "Trending";
     }
 
     sortDropdown.addEventListener("change", renderCampaigns);
@@ -91,7 +96,7 @@ async function loadAllCampaignsFromCloud() {
 
             renderCampaigns();
         } else {
-            container.innerHTML = `<p style="text-align:center; width:100%; color:#d60000;">❌ ${result.message}</p>`;
+            container.innerHTML = `<p style="text-align:center; width:100%; color:#d60000;">❌ ${escapeHtml(result.message || "Failed to load campaigns.")}</p>`;
         }
     } catch (error) {
         console.error("Fetch error:", error);
@@ -103,8 +108,8 @@ async function loadAllCampaignsFromCloud() {
     CHANGE TAB HELPER
 =====================================*/
 function changeTab(status) {
-    currentTab = status;
-    renderCampaigns(); 
+    currentTab = status === "Completed" ? "Completed" : "Active";
+    renderCampaigns();
 }
 
 /*=====================================
@@ -165,103 +170,55 @@ function renderCampaigns() {
     filtered.forEach((c) => {
         let trendingBadge = "";
         if (trendingCampaignIds.includes(c.campaignId) && Number(c.raised) > 0) {
-            let badgeColors = "background:#fff0f3; color:#ff2b4a; border:1px solid #ff2b4a;";             
+            const badgeColors = "background:#fff0f3; color:#ff2b4a; border:1px solid #ff2b4a;";
             trendingBadge = `<span class="badge" style="${badgeColors}">🔥 Trending</span>`;
         }
 
         let adminBadge = "";
-        // Checks both adminStatus and verified boolean flags
         if (c.adminStatus === "Approved" || c.verified === true || c.verified === "true") {
             adminBadge = `<span class="badge" style="background:#e3fcef; color:#0b8a38; border:1px solid #0b8a38; margin-left:8px;">✅ Verified</span>`;
         }
 
-        let displayImage = (c.image && c.image.trim() !== "") ? c.image.trim() : "images/teddy.jpg";
-        if (displayImage.includes("drive.google.com")) {
-            let fileId = "";
-            if (displayImage.includes("/file/d/")) {
-                fileId = displayImage.split("/file/d/")[1].split("/")[0];
-            } else if (displayImage.includes("id=")) {
-                fileId = displayImage.split("id=")[1].split("&")[0];
-            }
-            if (fileId) {
-                displayImage = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1000";
-            }
-        }
+        const displayImage = getDriveImageUrl(c.image || c.giftImageUrl, 1000, DEFAULT_GIFT_IMAGE);
+        const safeId = escapeHtml(c.campaignId || "ID");
+        const safeGift = escapeHtml(c.gift || "Gift Campaign");
+        const safeReceiver = escapeHtml(c.receiver || "Someone Special");
+        const href = "campaigns.html?id=" + encodeURIComponent(c.campaignId || "");
 
         container.innerHTML += `
         <div class="card">
-            <img src="${displayImage}" alt="Campaign Image" onerror="this.onerror=null; this.src='images/teddy.jpg';">
+            <img src="${escapeAttr(displayImage)}" alt="${escapeAttr(c.gift || "Campaign Image")}" onerror="this.onerror=null; this.src='${escapeAttr(DEFAULT_GIFT_IMAGE)}';">
             
             <div style="margin:10px 0; display:flex; justify-content:space-between; align-items:center;">
                 <div>
-                    <span class="badge">🆔 ${c.campaignId || "ID"}</span>
+                    <span class="badge">🆔 ${safeId}</span>
                     ${adminBadge}
                 </div>
                 ${trendingBadge}
             </div>
             
-            <h3>${c.gift || "Gift Campaign"}</h3>
-            <p>For: ${c.receiver || "Someone Special"}</p>
-            <p style="font-size:13px; color:#666; margin-top:5px;">💰 Raised: ₹${c.raised} / ₹${c.target}</p>
+            <h3>${safeGift}</h3>
+            <p>For: ${safeReceiver}</p>
+            <p style="font-size:13px; color:#666; margin-top:5px;">💰 Raised: ₹${Number(c.raised) || 0} / ₹${Number(c.target) || 0}</p>
             
-            <button onclick="window.location.href='campaigns.html?id=${c.campaignId}'" style="width:100%; padding:10px; border:none; border-radius:10px; background:#ff4d8d; color:white; margin-top:10px; cursor:pointer; font-weight:bold;">
+            <button class="view-campaign-btn" data-href="${escapeAttr(href)}" style="width:100%; padding:10px; border:none; border-radius:10px; background:#ff4d8d; color:white; margin-top:10px; cursor:pointer; font-weight:bold;">
                 View Campaign →
             </button>
         </div>`;
     });
-}
 
-/*=====================================
-        DYNAMIC AUTH MENU
-=====================================*/
-function updateNavbar() {
-    const loggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-    const menu = document.getElementById("menu");
-
-    if (!menu) return;
-
-    if (loggedIn) {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html?sort=MyCampaigns">My Campaigns</a></li>
-            <li><a href="dashboard(combined).html">Dashboard</a></li>
-            <li><a class="signup" href="dashboard(combined).html?target=profile">Profile</a></li>
-        `;
-    } else {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html">Campaigns</a></li>
-            <li><a href="login.html">Login</a></li>
-            <li><a class="signup" href="signup.html">Sign Up</a></li>
-        `;
-    }
-}
-updateNavbar();
-
-/*=====================================
-        MOBILE MENU TOGGLE
-=====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", (e) => {
-        e.stopPropagation(); 
-        menu.classList.toggle("show");
-    });
-
-    document.querySelectorAll("#menu a").forEach(link => {
-        link.addEventListener("click", () => {
-            menu.classList.remove("show");
+    container.querySelectorAll(".view-campaign-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            window.location.href = btn.dataset.href || "allCampaigns.html";
         });
     });
-
-    document.addEventListener("click", (e) => {
-        if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
-            menu.classList.remove("show");
-        }
-    });
 }
+
+/*=====================================
+        DYNAMIC AUTH MENU & MOBILE NAV
+=====================================*/
+updateNavbar();
+initMobileMenu();
 
 // 🔥 KICK OFF THE FETCH ON PAGE LOAD
 loadAllCampaignsFromCloud();

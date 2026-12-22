@@ -1,62 +1,24 @@
 /*=====================================
-      API ENDPOINT & AUTH
+      API ENDPOINT & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    escapeHtml,
+    escapeAttr,
+    getDriveImageUrl,
+    getAuthState,
+    updateNavbar,
+    initMobileMenu,
+    initFloatingHearts,
+    apiPost
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
-const isLoggedIn = (isPersistentLogin || isSessionLogin) && currentUser && (currentUser.userId || currentUser.id);
-
-/*=====================================
-        DYNAMIC AUTH MENU
-=====================================*/
-function updateNavbar() {
-    const loggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-    const menu = document.getElementById("menu");
-
-    if (!menu) return;
-
-    if (loggedIn) {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html?sort=MyCampaigns">My Campaigns</a></li>
-            <li><a href="dashboard(combined).html">Dashboard</a></li>
-            <li><a class="signup" href="dashboard(combined).html?target=profile">Profile</a></li>
-        `;
-    } else {
-        menu.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html">Campaigns</a></li>
-            <li><a href="login.html">Login</a></li>
-            <li><a class="signup" href="signup.html">Sign Up</a></li>
-        `;
-    }
-}
 updateNavbar();
-
-/*=====================================
-        MOBILE MENU & INTERACTIONS
-=====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", () => menu.classList.toggle("show"));
-}
-
-document.querySelectorAll("#menu a").forEach(link => {
-    link.addEventListener("click", () => menu?.classList.remove("show"));
-});
-
-document.addEventListener("click", (e) => {
-    if (menu && menuBtn && !menu.contains(e.target) && !menuBtn.contains(e.target)) {
-        menu.classList.remove("show");
-    }
-});
+initMobileMenu();
+initFloatingHearts(18);
 
 /*=====================================
       INTERSECTION OBSERVERS
@@ -140,20 +102,6 @@ if (navbar) {
             navbar.style.boxShadow = "0 15px 40px rgba(0,0,0,.08)";
         }
     });
-}
-
-const heartsContainer = document.querySelector(".hearts");
-if (heartsContainer) {
-    for (let i = 0; i < 18; i++) {
-        let heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.animationDuration = 8 + Math.random() * 8 + "s";
-        heart.style.animationDelay = Math.random() * 5 + "s";
-        heart.style.fontSize = 10 + Math.random() * 18 + "px";
-        heartsContainer.appendChild(heart);
-    }
 }
 
 /*=====================================
@@ -262,12 +210,15 @@ window.triggerReload = function () {
       CALCULATE REAL STATS
 =====================================*/
 function calculateAndRenderStats(allCampaigns) {
-    let totalCampaigns = allCampaigns.length;
+    const publicCampaigns = Array.isArray(allCampaigns)
+        ? allCampaigns.filter(c => c.status === "Active" || c.status === "Completed")
+        : [];
+    let totalCampaigns = publicCampaigns.length;
     let totalDonors = 0;
     let totalRaised = 0;
     let totalCompleted = 0;
 
-    allCampaigns.forEach(c => {
+    publicCampaigns.forEach(c => {
         const raised = Number(c.raisedAmount) || 0;
         const target = Number(c.targetAmount) || 0;
         const donors = Number(c.donorsCount) || 0;
@@ -326,21 +277,11 @@ function renderTrendingCampaigns(campaigns, containerElement) {
         let percent = target > 0 ? Math.round((raised / target) * 100) : 0;
         if (percent > 100) percent = 100;
 
-        let displayImage = 'images/teddy.jpg';
-        if (campaign.giftImageUrl && campaign.giftImageUrl.trim() !== "") {
-            displayImage = campaign.giftImageUrl.trim();
-            if (displayImage.includes("drive.google.com")) {
-                let fileId = "";
-                if (displayImage.includes("/file/d/")) {
-                    fileId = displayImage.split("/file/d/")[1].split("/")[0];
-                } else if (displayImage.includes("id=")) {
-                    fileId = displayImage.split("id=")[1].split("&")[0];
-                }
-                if (fileId) {
-                    displayImage = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1000";
-                }
-            }
-        }
+        const displayImage = getDriveImageUrl(campaign.giftImageUrl, 1000, DEFAULT_GIFT_IMAGE);
+        const safeId = escapeHtml(campaign.campaignId || "");
+        const safeGift = escapeHtml(campaign.gift || "Surprise Gift");
+        const safeReceiver = escapeHtml(campaign.receiver || "Someone Special");
+        const targetHref = "campaigns.html?id=" + encodeURIComponent(campaign.campaignId || "");
 
         let adminBadge = "";
         if (campaign.adminStatus === "Approved" || campaign.verified === true || campaign.verified === "true") {
@@ -350,18 +291,18 @@ function renderTrendingCampaigns(campaigns, containerElement) {
         container.innerHTML += `
         <div class="glass card">
             <div class="card-image">
-                <img src="${displayImage}" alt="Gift" onerror="this.onerror=null; this.src='images/teddy.jpg';">
+                <img src="${escapeAttr(displayImage)}" alt="${escapeAttr(campaign.gift || "Gift")}" onerror="this.onerror=null; this.src='${escapeAttr(DEFAULT_GIFT_IMAGE)}';">
                 <div class="badge">❤️ Trending</div>
             </div>
             <div class="content">
                 <div style="margin-bottom: 8px;">
                     <span style="background: rgba(255, 77, 141, 0.1); border: 1px solid rgba(255, 77, 141, 0.3); color: #ff4d8d; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700; display: inline-block; letter-spacing: 0.5px;">
-                        🆔 ${campaign.campaignId}
+                        🆔 ${safeId}
                     </span>
                 </div>
                 
-                <h3 style="margin-top: 5px;">${campaign.gift || 'Surprise Gift'} ${adminBadge}</h3>
-                <p class="receiver">For ${campaign.receiver || 'Someone Special'} ❤️</p>
+                <h3 style="margin-top: 5px;">${safeGift} ${adminBadge}</h3>
+                <p class="receiver">For ${safeReceiver} ❤️</p>
                 
                 <div class="progress-details">
                     <span>${percent}%</span>
@@ -371,15 +312,21 @@ function renderTrendingCampaigns(campaigns, containerElement) {
                     <div class="fill" style="width:${percent}%;"></div>
                 </div>
                 <div class="card-footer">
-                    <span>👥 ${campaign.donorsCount || 0} Donors</span>
+                    <span>👥 ${Number(campaign.donorsCount) || 0} Donors</span>
                     <span>⏳ Active</span>
                 </div>
-                <button onclick="window.location.href='campaigns.html?id=${campaign.campaignId}'">
+                <button class="view-campaign-btn" data-href="${escapeAttr(targetHref)}">
                     View Campaign →
                 </button>
             </div>
         </div>
         `;
+    });
+
+    container.querySelectorAll(".view-campaign-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            window.location.href = btn.dataset.href || "allCampaigns.html";
+        });
     });
 
     if (typeof initCardTilt === "function") initCardTilt();
@@ -455,7 +402,7 @@ function detectSuggestedActions(text) {
 
 // Buttons that open a page when tapped (used for the AI's [ACTIONS: ...] suggestions)
 function appendPageButtons(keys) {
-    const loggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
+    const loggedIn = getAuthState().isLoggedIn;
 
     // The AI can't see if the visitor is logged in, so tidy the list here
     keys = keys
@@ -517,6 +464,18 @@ function appendActionButtons(actions) {
     chatBody.scrollTop = chatBody.scrollHeight;
 }
 
+function getChatClientId() {
+    let cid = "";
+    try { cid = localStorage.getItem("gbChatClientId") || ""; } catch (e) {}
+    if (!cid) {
+        cid = (window.crypto && typeof window.crypto.randomUUID === "function")
+            ? window.crypto.randomUUID()
+            : ("gb-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10));
+        try { localStorage.setItem("gbChatClientId", cid); } catch (e) {}
+    }
+    return cid;
+}
+
 async function fetchGeminiResponse(userText) {
     const loadingDiv = document.createElement("div");
     loadingDiv.classList.add("message", "bot-message", "loading-dots");
@@ -525,13 +484,19 @@ async function fetchGeminiResponse(userText) {
     chatBody.scrollTop = chatBody.scrollHeight;
 
     try {
+        const currentToken = getAuthState().token || undefined;
         const response = await fetch(API_URL, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             redirect: "follow",
             body: JSON.stringify({
                 action: "askAI",
-                data: { userText: userText, history: chatHistory }
+                data: {
+                    userText: userText,
+                    history: chatHistory,
+                    token: currentToken,
+                    clientId: getChatClientId()
+                }
             })
         });
         const result = await response.json();
@@ -612,12 +577,6 @@ const GIFT_DAYS = /valentine|mother|father|friendship|teacher|women|children/i;
 const SKIP_EVENTS = /punyatithi|shaheed|muharram|good friday|jamat ul-vida|equinox|shortest day|bank'?s holiday/i;
 
 const DUSSEHRA_GREETING = "Happy Dussehra! 🏹 Shubho Bijoya — may good always win 🌟";
-
-function escapeHtml(s) {
-    return String(s).replace(/[&<>"']/g, c => ({
-        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-    }[c]));
-}
 
 function findRegionalMatch(eventName) {
     const key = Object.keys(REGIONAL_FESTIVALS).find(name =>
@@ -772,6 +731,9 @@ async function detectUserLocation() {
         if (state) {
             localStorage.setItem("userState", state);
             localStorage.setItem("userStateTimestamp", Date.now());
+            if (isLoggedIn && authToken) {
+                apiPost("updateUserState", { token: authToken, state }).catch(() => {});
+            }
             return;
         } else {
             throw new Error("GeoJS returned no region");
@@ -790,6 +752,9 @@ async function detectUserLocation() {
             if (state) {
                 localStorage.setItem("userState", state);
                 localStorage.setItem("userStateTimestamp", Date.now());
+                if (isLoggedIn && authToken) {
+                    apiPost("updateUserState", { token: authToken, state }).catch(() => {});
+                }
             }
         } catch (e) {}
     }, (err) => {}, { timeout: 8000, maximumAge: ONE_DAY });
@@ -824,7 +789,7 @@ function appendHtmlMessage(html) {
 }
 
 async function buildWelcomeMessage() {
-    const loggedIn = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
+    const loggedIn = getAuthState().isLoggedIn;
     const userName = getStoredUserName();
     const userState = getStoredUserState();
 
@@ -838,7 +803,7 @@ async function buildWelcomeMessage() {
         : `Hi there! 👋 Welcome to GiftBloom.`;
 
     let lines = [greeting];
-    if (occasionLine) lines.push(occasionLine);
+    if (occasionLine) lines.push(escapeHtml(occasionLine));
 
     if (loggedIn) {
         lines.push("I am here to help you choose the suitable gift for your friend and can help you explore the GiftBloom page.");

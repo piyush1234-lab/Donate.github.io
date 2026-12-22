@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Campaign Details | GiftBloom</title>
     <script src="loader.js"></script>
+    <script src="common.js"></script>
     <link rel="stylesheet" href="campaigns.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -13,22 +14,6 @@
 </head>
 
 <body>
-  <script>
-        // Check if maintenance mode is active before letting the user interact
-        const siteSettings = JSON.parse(localStorage.getItem("adminSettings")) || {};
-        
-        if (siteSettings.maintenance) {
-            // Overwrite the screen UI completely
-            document.body.innerHTML = `
-                <div style="display:flex; flex-direction:column; justify-content:center; align-items:center; height:100vh; background:linear-gradient(135deg,#FFF7FB,#FFEAF4,#F8ECFF); font-family:'Poppins',sans-serif; text-align:center; padding: 20px;">
-                    <h1 style="color:#ff4d8d; font-size:45px; margin-bottom: 10px;">🛠 Site Under Maintenance</h1>
-                    <p style="color:#666; font-size:18px; max-width: 500px;">We are currently upgrading GiftBloom to serve you better. Donations are temporarily paused. Please check back shortly!</p>
-                </div>
-            `;
-            // Stop any further scripts on the frontend from executing
-            window.stop(); 
-        }
-    </script>
     <!-- Floating Hearts Background -->
     
     <div class="hearts"></div>
@@ -41,8 +26,8 @@
             <div class="logo">💝 GiftBloom</div>
             <div class="menu-btn" id="menuBtn">☰</div>
             <ul id="menu">
-                <li><a href="dashboard(combined).html">Home</a></li>
-                <li><a href="campaigns.html">Campaigns</a></li>
+                <li><a href="index.html">Home</a></li>
+                <li><a href="allCampaigns.html">Campaigns</a></li>
                 <li><a href="login.html">Login</a></li>
                 <li><a href="signup.html" class="signup">Sign Up</a></li>
             </ul>

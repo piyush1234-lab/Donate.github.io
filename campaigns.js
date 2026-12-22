@@ -1,68 +1,33 @@
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    DEFAULT_GIFT_IMAGE,
+    escapeHtml,
+    escapeAttr,
+    safeJsonParse,
+    getDriveImageUrl,
+    getAuthState,
+    updateNavbar,
+    initMobileMenu,
+    initFloatingHearts,
+    daysLeftUntil,
+    apiPost
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
-
-const isLoggedIn = (isPersistentLogin || isSessionLogin) && currentUser && (currentUser.userId || currentUser.id);
-
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
 /* =================================================================
-   SECTION 1: UPDATE THE NAVIGATION MENU (LOGIN VS DASHBOARD)
+   SECTION 1 & 2: DYNAMIC NAVIGATION MENU & MOBILE MENU
 ================================================================= */
-function updateNavbar() {
-    let loggedInStatus = localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true";
-    let menuElement = document.getElementById("menu");
-
-    if (menuElement === null) return; 
-
-    if (loggedInStatus) {
-        menuElement.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html">Campaigns</a></li>
-            <li><a href="dashboard(combined).html">Dashboard</a></li>
-            <li><a class="signup" href="dashboard(combined).html?target=profile">Profile</a></li>
-        `;
-    } else {
-        menuElement.innerHTML = `
-            <li><a href="index.html">Home</a></li>
-            <li><a href="allCampaigns.html">Campaigns</a></li>
-            <li><a href="login.html">Login</a></li>
-            <li><a class="signup" href="signup.html">Sign Up</a></li>
-        `;
-    }
-}
 updateNavbar();
-
-/* =================================================================
-   SECTION 2: MOBILE MENU TOGGLE LOGIC
-================================================================= */
-let menuBtn = document.getElementById("menuBtn");
-let menuNav = document.getElementById("menu");
-
-if (menuBtn !== null && menuNav !== null) {
-    menuBtn.addEventListener("click", function(event) {
-        event.stopPropagation(); 
-        menuNav.classList.toggle("show"); 
-    });
-    document.addEventListener("click", function(event) {
-        let clickedInsideMenu = menuNav.contains(event.target);
-        let clickedOnButton = menuBtn.contains(event.target);
-        if (clickedInsideMenu === false && clickedOnButton === false) {
-            menuNav.classList.remove("show");
-        }
-    });
-}
+initMobileMenu();
 
 /* =================================================================
    SECTION 3: GET THE CAMPAIGN DATA USING THE URL & BACKEND
 ================================================================= */
 let urlParams = new URLSearchParams(window.location.search);
-let campaignId = urlParams.get('id'); 
+let campaignId = urlParams.get('id');
 
-let isUserLoggedIn = (localStorage.getItem("isLoggedIn") === "true" || sessionStorage.getItem("isLoggedIn") === "true") ? "true" : "false";
+let isUserLoggedIn = isLoggedIn ? "true" : "false";
 let currentCampaign = null;
 
 
@@ -159,7 +124,7 @@ function renderCampaignPage() {
 
     document.getElementById("giftName").innerHTML = `
         <div style="display: flex; align-items: center; flex-wrap: wrap; gap: 10px;">
-            <span>${titleText}</span>
+            <span>${escapeHtml(titleText)}</span>
             ${isVerified ? `<span style="display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;color:#2e7d32;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:8px;">✅ Admin Verified</span>` : ""}
         </div>
     `;
@@ -168,25 +133,10 @@ function renderCampaignPage() {
     document.querySelector(".receiver").innerText = "For " + (currentCampaign.receiver || "Someone special") + " ❤️";
     document.querySelector(".creator").innerText = "👤 By " + (currentCampaign.creator || "Anonymous");
     
-    // Google Drive Image URL formatting
-    if (currentCampaign.giftImageUrl) {
-        let safeImageUrl = currentCampaign.giftImageUrl;
-        
-        if (safeImageUrl.includes("drive.google.com")) {
-            let fileId = "";
-            if (safeImageUrl.includes("/file/d/")) {
-                fileId = safeImageUrl.split("/file/d/")[1].split("/")[0];
-            } else if (safeImageUrl.includes("id=")) {
-                fileId = safeImageUrl.split("id=")[1].split("&")[0];
-            }
-            if (fileId) {
-                safeImageUrl = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w1000";
-            }
-        }
-        
-        document.getElementById("giftImage").src = safeImageUrl;
-    } else {
-        document.getElementById("giftImage").src = "images/teddy.jpg"; 
+    const giftImgEl = document.getElementById("giftImage");
+    if (giftImgEl) {
+        giftImgEl.src = getDriveImageUrl(currentCampaign.giftImageUrl || currentCampaign.image, 1000, DEFAULT_GIFT_IMAGE);
+        giftImgEl.onerror = function() { giftImgEl.onerror = null; giftImgEl.src = DEFAULT_GIFT_IMAGE; };
     }
 
     let infoBoxes = document.querySelectorAll(".detail-box p");
@@ -232,17 +182,17 @@ function renderCampaignPage() {
     let donorsCount = currentCampaign.donorsCount || 0;
 
     let daysLeft = "--";
-    let isCampaignEnded = false;
-    
+    let isCampaignEnded = (currentCampaign.status === "Completed");
+
     if (currentCampaign.targetDate) {
-        let targetDate = new Date(currentCampaign.targetDate);
-        let today = new Date();
-        let timeDiff = targetDate.getTime() - today.getTime();
-        daysLeft = Math.ceil(timeDiff / (1000 * 3600 * 24));
-        
-        if (daysLeft < 0) {
-            daysLeft = "Ended";
-            isCampaignEnded = true;
+        const diffDays = daysLeftUntil(currentCampaign.targetDate);
+        if (diffDays !== null) {
+            if (diffDays < 0) {
+                daysLeft = "Ended";
+                isCampaignEnded = true;
+            } else {
+                daysLeft = diffDays;
+            }
         }
     }
 
@@ -277,13 +227,13 @@ function renderCampaignPage() {
     if (donationSection) {
         let donationsHTML = "<h2>❤️ Recent Donations</h2>";
         if (donationsList.length === 0) {
-            donationsHTML += "<p style='color:#666;'>No donations yet. Be the first!</p>";
+            donationsHTML += "<p style='color:#666;'>No verified donations yet. Be the first!</p>";
         } else {
             donationsList.forEach(d => {
                 donationsHTML += `
                 <div class="donation-item">
-                    <span>${d.name || "Supporter"}</span>
-                    <strong>₹${d.amount || 0}</strong>
+                    <span>${escapeHtml(d.name || "Supporter")}</span>
+                    <strong>₹${Number(d.amount) || 0}</strong>
                 </div>`;
             });
         }
@@ -302,10 +252,10 @@ function renderCampaignPage() {
             expensesHTML += "<p style='color:#666;'>No expenses recorded yet.</p>";
         } else {
             expensesList.forEach(e => {
-                const cost = Number(e.amount) || 0; 
+                const cost = Number(e.amount) || 0;
                 expensesHTML += `
                 <div class="expense-item">
-                    <span>${e.item || "Item"}</span>
+                    <span>${escapeHtml(e.item || "Item")}</span>
                     <strong>₹${cost}</strong>
                 </div>`;
                 totalExp += cost;
@@ -335,8 +285,8 @@ function renderCampaignPage() {
             wishesList.forEach(w => {
                 wishesHTML += `
                 <div class="wish-item">
-                    <h4>${w.name || "Anonymous"} ❤️</h4>
-                    <p>${w.message || ""}</p>
+                    <h4>${escapeHtml(w.name || "Anonymous")} ❤️</h4>
+                    <p>${escapeHtml(w.message || "")}</p>
                 </div>`;
             });
         }
@@ -366,8 +316,33 @@ function renderCampaignPage() {
             `;
             
             document.getElementById("editBtn").onclick = function() {
-                localStorage.setItem("newCampaign", JSON.stringify(currentCampaign));
-                localStorage.setItem("editingIndex", campaignId); 
+                const uid = String((currentUser && (currentUser.userId || currentUser.id)) || "").trim();
+                const cid = currentCampaign.campaignId || campaignId;
+                const draftPayload = {
+                    campaignId: cid,
+                    ownerId: currentCampaign.ownerId || uid,
+                    isEdit: true,
+                    creator: currentCampaign.creator || "",
+                    gift: currentCampaign.gift || currentCampaign.giftName || "",
+                    receiver: currentCampaign.receiver || "",
+                    occasion: currentCampaign.occasion || "Birthday",
+                    category: currentCampaign.category || "Soft Toy",
+                    target: currentCampaign.targetAmount || currentCampaign.target || 0,
+                    targetDate: currentCampaign.targetDate || "",
+                    story: currentCampaign.story || "",
+                    receiveMessages: (currentCampaign.receiveMessages === false || String(currentCampaign.receiveMessages).toLowerCase() === "no" || String(currentCampaign.receiveMessages).toUpperCase() === "FALSE") ? "no" : "yes",
+                    giftImageBase64: currentCampaign.giftImageUrl || "",
+                    qrImageBase64: currentCampaign.qrImageUrl || "",
+                    upiId: currentCampaign.upiId || "",
+                    status: currentCampaign.status || "Active",
+                    adminApproved: currentCampaign.adminStatus || "Pending"
+                };
+                localStorage.setItem("draftData_" + uid, JSON.stringify(draftPayload));
+                localStorage.setItem("draftTime_" + uid, String(Date.now()));
+                localStorage.setItem("campaignExpenses_" + uid, JSON.stringify(getSafeArray(currentCampaign.expenses)));
+                localStorage.setItem("expenseTime_" + uid, String(Date.now()));
+                localStorage.setItem("editingIndex", cid);
+                localStorage.setItem("editCampaignId", cid);
                 window.location.href = "create.html";
             };
 
@@ -482,7 +457,11 @@ function renderCampaignPage() {
 
     } else {
         // --- GUESTS & REGULAR USERS ---
-        if (typeof isCampaignEnded !== 'undefined' && isCampaignEnded === true) {
+        if (currentCampaign.status === "Completed") {
+            if (heroButtonsArea) {
+                heroButtonsArea.innerHTML = `<div style="text-align: center; padding: 15px; background: #e8f5e9; border-radius: 12px; color: #2e7d32; font-weight: bold; font-size: 16px;">🎉 Campaign Goal Reached!</div>`;
+            }
+        } else if (isCampaignEnded === true) {
             if (heroButtonsArea) {
                 heroButtonsArea.innerHTML = `<div style="text-align: center; padding: 15px; background: #ffe6f0; border-radius: 12px; color: #ff4d8d; font-weight: bold; font-size: 16px;">⏳ This campaign has ended.</div>`;
             }
@@ -490,12 +469,16 @@ function renderCampaignPage() {
             if (isUserLoggedIn !== "true") {
                 if (heroButtonsArea) {
                     heroButtonsArea.innerHTML = `<button class="donate-btn" id="donateBtn">🔐 Login to Donate</button>`;
-                    document.getElementById("donateBtn").onclick = function() { window.location.href = "login.html"; };
+                    document.getElementById("donateBtn").onclick = function() {
+                        window.location.href = "login.html?redirect=" + encodeURIComponent("donate.html?id=" + (currentCampaign.campaignId || campaignId));
+                    };
                 }
             } else {
                 if (heroButtonsArea) {
                     heroButtonsArea.innerHTML = `<button class="donate-btn" id="donateBtn">💖 Donate Now</button>`;
-                    document.getElementById("donateBtn").onclick = function() { window.location.href = "donate.html?id=" + campaignId; };
+                    document.getElementById("donateBtn").onclick = function() {
+                        window.location.href = "donate.html?id=" + encodeURIComponent(currentCampaign.campaignId || campaignId);
+                    };
                 }
             }
         }
@@ -503,33 +486,40 @@ function renderCampaignPage() {
 
 
     /* =================================================================
-       SECTION 6: REPORT CAMPAIGN LOGIC
+       SECTION 6: REPORT CAMPAIGN LOGIC (BACKEND PERSISTED)
     ================================================================= */
     let reportBtn = document.querySelector(".report-btn");
     if (reportBtn !== null) {
-        reportBtn.onclick = function() {
+        reportBtn.onclick = async function() {
             if (isUserLoggedIn !== "true") {
                 alert("Please login to report a campaign.");
-                window.location.href = "login.html";
+                window.location.href = "login.html?redirect=" + encodeURIComponent("campaigns.html?id=" + (currentCampaign.campaignId || campaignId));
                 return;
             }
-            
-            let reason = prompt("Why are you reporting this campaign? (e.g., Fake, Inappropriate)");
-            
-            if (reason !== null && reason.trim() !== "") {
-                let reportedList = JSON.parse(localStorage.getItem("reports")) || [];
-                
-                reportedList.push({
-                    reportId: "REP-" + Date.now().toString().slice(-4), 
+
+            let reason = prompt("Why are you reporting this campaign? (e.g., Fake, Inappropriate, Misleading)");
+            if (reason === null || reason.trim().length < 5) {
+                if (reason !== null) alert("Please enter at least 5 characters explaining the issue.");
+                return;
+            }
+
+            reportBtn.disabled = true;
+            try {
+                const res = await apiPost("submitReport", {
+                    token: authToken,
                     campaignId: currentCampaign.campaignId || campaignId,
-                    reportedBy: currentUser.userId || currentUser.id,
-                    reason: reason,
-                    status: "Pending",
-                    date: new Date().toLocaleDateString()
+                    type: "Campaign",
+                    reason: reason.trim()
                 });
-                
-                localStorage.setItem("reports", JSON.stringify(reportedList));
-                alert("🚨 Campaign reported successfully. The Admin will review it.");
+                if (res && res.status === "Success") {
+                    alert("🚨 " + (res.message || "Campaign reported successfully. Our team will review it."));
+                } else {
+                    alert("❌ " + ((res && res.message) || "Failed to submit report."));
+                }
+            } catch (err) {
+                alert("❌ Network error submitting report. Please try again.");
+            } finally {
+                reportBtn.disabled = false;
             }
         };
     }
@@ -537,10 +527,10 @@ function renderCampaignPage() {
     /* =================================================================
        SECTION 7: SHARE BUTTONS AND QR LOGIC
     ================================================================= */
-    let qrButton = document.querySelector(".share-btn.qr"); 
+    let qrButton = document.querySelector(".share-btn.qr");
     if (qrButton) {
         if (isUserLoggedIn === "true") {
-            qrButton.style.display = "inline-block"; 
+            qrButton.style.display = "inline-block";
             qrButton.onclick = function() {
                 alert("UPI ID: " + (currentCampaign.upiId || "Not provided"));
             };
@@ -553,6 +543,7 @@ function renderCampaignPage() {
     if (copyButton) {
         copyButton.onclick = function() {
             navigator.clipboard.writeText(window.location.href);
+            apiPost("incrementCampaignShare", { campaignId: currentCampaign.campaignId || campaignId }).catch(() => {});
             copyButton.innerHTML = "✅ Copied!";
             setTimeout(function() { copyButton.innerHTML = "🔗 Copy Link"; }, 2000);
         };
@@ -561,7 +552,8 @@ function renderCampaignPage() {
     let whatsappButton = document.querySelector(".whatsapp");
     if (whatsappButton) {
         whatsappButton.onclick = function() {
-            window.open("https://wa.me/?text=" + encodeURIComponent(window.location.href));
+            apiPost("incrementCampaignShare", { campaignId: currentCampaign.campaignId || campaignId }).catch(() => {});
+            window.open("https://wa.me/?text=" + encodeURIComponent(window.location.href), "_blank", "noopener,noreferrer");
         };
     }
 
@@ -619,35 +611,29 @@ function renderCampaignPage() {
                     } else {
                         for (let j = 0; j < topTwo.length; j++) {
                             let simCampaign = topTwo[j];
-                            
-                            let simImage = simCampaign.giftImageUrl || simCampaign.image || "images/teddy.jpg";
-                            if (simImage.includes("drive.google.com")) {
-                                let fileId = "";
-                                if (simImage.includes("/file/d/")) {
-                                    fileId = simImage.split("/file/d/")[1].split("/")[0];
-                                } else if (simImage.includes("id=")) {
-                                    fileId = simImage.split("id=")[1].split("&")[0];
-                                }
-                                if (fileId) {
-                                    simImage = "https://drive.google.com/thumbnail?id=" + fileId + "&sz=w500";
-                                }
-                            }
+                            let simImage = getDriveImageUrl(simCampaign.giftImageUrl || simCampaign.image, 500, DEFAULT_GIFT_IMAGE);
+                            let simHref = "campaigns.html?id=" + encodeURIComponent(simCampaign.campaignId || "");
 
                             similarContainer.innerHTML += `
                             <div class="glass card">
-                                <div class="card-image"><img src="${simImage}" alt="Gift"></div>
+                                <div class="card-image"><img src="${escapeAttr(simImage)}" alt="${escapeAttr(simCampaign.gift || "Gift")}" onerror="this.onerror=null; this.src='${escapeAttr(DEFAULT_GIFT_IMAGE)}';"></div>
                                 <div class="content">
                                     <h3 style="display:flex; align-items:center; flex-wrap:wrap;">
-                                        ${simCampaign.gift || "Gift Campaign"}
+                                        ${escapeHtml(simCampaign.gift || "Gift Campaign")}
                                         ${simCampaign.verified ? `<span style="display:inline-flex;align-items:center;gap:4px;background:#e8f5e9;color:#2e7d32;font-size:12px;font-weight:600;padding:4px 10px;border-radius:20px;margin-left:8px;">✅ Admin Verified</span>` : ""}
                                     </h3>
-                                    <p style="color:#ff4d8d; font-weight:500; margin-bottom:15px;">For ${simCampaign.receiver || "Someone"} ❤️</p>
-                                    <button style="width:100%; padding:12px; border:none; border-radius:12px; background:#ff4d8d; color:white; font-weight:600; cursor:pointer;" onclick="window.location.href='campaigns.html?id=${simCampaign.campaignId}'">
+                                    <p style="color:#ff4d8d; font-weight:500; margin-bottom:15px;">For ${escapeHtml(simCampaign.receiver || "Someone")} ❤️</p>
+                                    <button class="view-similar-btn" data-href="${escapeAttr(simHref)}" style="width:100%; padding:12px; border:none; border-radius:12px; background:#ff4d8d; color:white; font-weight:600; cursor:pointer;">
                                         View Campaign
                                     </button>
                                 </div>
                             </div>`;
                         }
+                        similarContainer.querySelectorAll(".view-similar-btn").forEach((b) => {
+                            b.addEventListener("click", () => {
+                                window.location.href = b.dataset.href || "allCampaigns.html";
+                            });
+                        });
                     }
                 } else {
                     similarContainer.innerHTML = "<p style='text-align:center; width:100%; color:#666;'>Could not load similar campaigns.</p>";
@@ -657,19 +643,21 @@ function renderCampaignPage() {
                 similarContainer.innerHTML = "<p style='text-align:center; width:100%; color:#666;'>Offline: Cannot load similar campaigns right now.</p>";
             }
         }
-        
+
         loadSimilarCampaigns();
     }
 
     /* =================================================================
-       SECTION 10: INSTA-STYLE 1-ON-1 DM LOGIC
+       SECTION 10: INSTA-STYLE 1-ON-1 DM LOGIC (BACKEND SYNCED)
     ================================================================= */
     let chatSection = document.getElementById("chatSection");
-    let allowMessages = currentCampaign.receiveMessages !== "no";
+    let allowMessages = currentCampaign.receiveMessages !== false &&
+        String(currentCampaign.receiveMessages).toLowerCase() !== "no" &&
+        String(currentCampaign.receiveMessages).toUpperCase() !== "FALSE";
 
     if (isUserLoggedIn === "true" && currentUser !== null && chatSection !== null && allowMessages) {
-        let isDonor = false;
-        if (donationsList.length > 0) {
+        let isDonor = Boolean(currentCampaign.isDonor);
+        if (!isDonor && donationsList.length > 0) {
             isDonor = donationsList.some(function(donation) {
                 return donation.name === currentUser.name || donation.donorId === currentUser.email;
             });
@@ -688,137 +676,165 @@ function renderCampaignPage() {
             let sendChatBtn = document.getElementById("sendChatBtn");
             let backToContactsBtn = document.getElementById("backToContacts");
 
+            const activeCampaignId = currentCampaign.campaignId || campaignId;
+            const currentUid = String(currentUser.userId || currentUser.id || "");
             chatSubtitle.innerText = (currentCampaign.gift || "Gift") + " Campaign";
 
-            if (!currentCampaign.directMessages) {
-                currentCampaign.directMessages = {};
-            }
-            
-            if (typeof currentCampaign.directMessages === 'string') {
-                try { currentCampaign.directMessages = JSON.parse(currentCampaign.directMessages); }
-                catch (e) { currentCampaign.directMessages = {}; }
-            }
-
-            let activeChatUserId = null; 
+            let ownerThreads = [];
+            let activeChatUserId = isOwner ? null : currentUid;
+            let loadedMessages = [];
 
             function renderContacts() {
+                if (!contactList) return;
                 contactList.innerHTML = "";
-                let users = Object.keys(currentCampaign.directMessages);
-
-                if (users.length === 0) {
+                if (ownerThreads.length === 0) {
                     contactList.innerHTML = "<p style='padding:20px; color:#888; font-size:13px;'>No messages yet.</p>";
                     return;
                 }
 
-                users.forEach(function(email) {
-                    let msgs = currentCampaign.directMessages[email];
-                    if (!msgs || msgs.length === 0) return;
-                    let lastMsg = msgs[msgs.length - 1];
+                ownerThreads.forEach(function(thread) {
                     let contactDiv = document.createElement("div");
                     contactDiv.className = "contact-item";
-                    if (activeChatUserId === email) contactDiv.classList.add("active");
-                    
-                    let contactName = msgs.find(m => m.senderEmail === email)?.senderName || email;
+                    if (activeChatUserId === thread.threadUserId) contactDiv.classList.add("active");
 
+                    const contactName = thread.threadUserName || thread.threadUserId || "Supporter";
                     contactDiv.innerHTML = `
-                        <div class="contact-name">${contactName}</div>
-                        <div class="contact-preview">${lastMsg.text}</div>
+                        <div class="contact-name">${escapeHtml(contactName)}</div>
+                        <div class="contact-preview">${escapeHtml(thread.lastMessage || "")}</div>
                     `;
-                    
+
                     contactDiv.onclick = function() {
-                        activeChatUserId = email;
+                        activeChatUserId = thread.threadUserId;
                         chatTitle.innerText = contactName;
                         if (window.innerWidth <= 768) {
                             chatSidebar.classList.add("hidden");
                             chatMain.classList.add("active");
                         }
-                        renderContacts(); 
-                        renderChat();
+                        renderContacts();
+                        fetchAndRenderThread();
                     };
                     contactList.appendChild(contactDiv);
                 });
             }
 
             function renderChat() {
+                if (!chatMessagesList) return;
                 chatMessagesList.innerHTML = "";
-                let msgsToRender = [];
-                if (isOwner) {
-                    if (!activeChatUserId) {
-                        chatMessagesList.innerHTML = "<p style='text-align:center; color:#888; margin-top:40px;'>Select a conversation to start messaging.</p>";
-                        return;
-                    }
-                    msgsToRender = currentCampaign.directMessages[activeChatUserId] || [];
-                } else {
-                    msgsToRender = currentCampaign.directMessages[currentUser.email] || [];
+                if (isOwner && !activeChatUserId) {
+                    chatMessagesList.innerHTML = "<p style='text-align:center; color:#888; margin-top:40px;'>Select a conversation to start messaging.</p>";
+                    return;
                 }
-
-                if (msgsToRender.length === 0) {
+                if (loadedMessages.length === 0) {
                     chatMessagesList.innerHTML = "<p style='text-align:center; color:#888; margin-top:40px;'>Say hi to start the conversation! 👋</p>";
                 } else {
-                    for (let i = 0; i < msgsToRender.length; i++) {
-                        let msg = msgsToRender[i];
-                        let isSelf = (msg.senderEmail === currentUser.email);
+                    loadedMessages.forEach(function(msg) {
+                        let isSelf = String(msg.senderId || "") === currentUid;
                         let msgDiv = document.createElement("div");
                         msgDiv.className = "chat-msg " + (isSelf ? "self" : "other");
-                        msgDiv.innerText = msg.text;
+                        msgDiv.innerText = msg.message || msg.text || "";
                         chatMessagesList.appendChild(msgDiv);
-                    }
+                    });
                 }
                 chatMessagesList.scrollTop = chatMessagesList.scrollHeight;
+            }
+
+            async function fetchOwnerThreads() {
+                try {
+                    const res = await apiPost("getMyCampaignThreads", { token: authToken });
+                    if (res && res.status === "Success" && Array.isArray(res.data)) {
+                        ownerThreads = res.data.filter(t => t.campaignId === activeCampaignId);
+                        renderContacts();
+                    }
+                } catch (e) {
+                    console.warn("Could not load DM threads:", e);
+                }
+            }
+
+            async function fetchAndRenderThread() {
+                if (isOwner && !activeChatUserId) {
+                    loadedMessages = [];
+                    renderChat();
+                    return;
+                }
+                try {
+                    const res = await apiPost("getCampaignThread", {
+                        token: authToken,
+                        campaignId: activeCampaignId,
+                        recipientId: isOwner ? activeChatUserId : undefined
+                    });
+                    if (res && res.status === "Success" && Array.isArray(res.data)) {
+                        loadedMessages = res.data;
+                        renderChat();
+                    }
+                } catch (e) {
+                    console.warn("Could not load messages:", e);
+                }
             }
 
             if (isOwner) {
                 chatSidebar.style.display = "flex";
                 chatTitle.innerText = "Select a message";
-                renderContacts();
                 renderChat();
+                fetchOwnerThreads();
             } else {
-                activeChatUserId = currentUser.email; 
+                chatSidebar.style.display = "none";
                 chatTitle.innerText = "Creator: " + (currentCampaign.creator || "Anonymous");
-                renderChat();
+                fetchAndRenderThread();
             }
 
-            backToContactsBtn.onclick = function() {
-                chatMain.classList.remove("active");
-                chatSidebar.classList.remove("hidden");
-                activeChatUserId = null;
-                chatTitle.innerText = "Select a message";
-                renderChat();
-                renderContacts();
-            };
+            if (backToContactsBtn) {
+                backToContactsBtn.onclick = function() {
+                    chatMain.classList.remove("active");
+                    chatSidebar.classList.remove("hidden");
+                    activeChatUserId = null;
+                    loadedMessages = [];
+                    chatTitle.innerText = "Select a message";
+                    renderChat();
+                    renderContacts();
+                };
+            }
 
-            sendChatBtn.onclick = function() {
-                let text = chatInput.value.trim();
-                if (text === "") return;
+            if (sendChatBtn) {
+                sendChatBtn.onclick = async function() {
+                    let text = chatInput.value.trim();
+                    if (text === "") return;
 
-                let threadId = isOwner ? activeChatUserId : currentUser.email;
-                if (isOwner && !threadId) {
-                    alert("Please select a conversation first.");
-                    return;
-                }
+                    if (isOwner && !activeChatUserId) {
+                        alert("Please select a conversation first.");
+                        return;
+                    }
 
-                if (!currentCampaign.directMessages[threadId]) {
-                    currentCampaign.directMessages[threadId] = [];
-                }
+                    sendChatBtn.disabled = true;
+                    try {
+                        const res = await apiPost("sendCampaignMessage", {
+                            token: authToken,
+                            campaignId: activeCampaignId,
+                            recipientId: isOwner ? activeChatUserId : undefined,
+                            message: text
+                        });
+                        if (res && res.status === "Success") {
+                            chatInput.value = "";
+                            await fetchAndRenderThread();
+                            if (isOwner) await fetchOwnerThreads();
+                        } else {
+                            alert("❌ " + ((res && res.message) || "Failed to send message."));
+                        }
+                    } catch (err) {
+                        alert("❌ Network error sending message.");
+                    } finally {
+                        sendChatBtn.disabled = false;
+                    }
+                };
+            }
 
-                currentCampaign.directMessages[threadId].push({
-                    senderName: currentUser.name,
-                    senderEmail: currentUser.email,
-                    text: text,
-                    timestamp: new Date().getTime()
+            if (chatInput && sendChatBtn) {
+                chatInput.addEventListener("keypress", function(event) {
+                    if (event.key === "Enter") {
+                        event.preventDefault();
+                        sendChatBtn.click();
+                    }
                 });
-
-                chatInput.value = "";
-                if (isOwner) renderContacts();
-                renderChat();
-            };
-
-            chatInput.addEventListener("keypress", function(event) {
-                if (event.key === "Enter") {
-                    event.preventDefault();
-                    sendChatBtn.click();
-                }
-            });
+            }
         }
     }
 }
@@ -876,16 +892,4 @@ if (cardsToReveal.length > 0) {
     });
 }
 
-const heartsContainerEl = document.querySelector(".hearts");
-if (heartsContainerEl) {
-    for (let i = 0; i < 18; i++) {
-        let heart = document.createElement("div");
-        heart.className = "heart";
-        heart.innerHTML = "❤";
-        heart.style.left = Math.random() * 100 + "vw";
-        heart.style.fontSize = 12 + Math.random() * 18 + "px";
-        heart.style.animationDuration = 8 + Math.random() * 8 + "s";
-        heart.style.animationDelay = Math.random() * 6 + "s";
-        heartsContainerEl.appendChild(heart);
-    }
-}
+initFloatingHearts(18);

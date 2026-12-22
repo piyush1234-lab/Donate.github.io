@@ -1,17 +1,23 @@
 /*=====================================
-        API & USER KEYS
+        API & SHARED HELPERS
 =====================================*/
-const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
+const {
+    API_URL,
+    escapeHtml,
+    safeJsonParse,
+    getDriveImageUrl,
+    getAuthState,
+    initMobileMenu,
+    initFloatingHearts,
+    DEFAULT_GIFT_IMAGE,
+    DEFAULT_QR_IMAGE
+} = window.GiftBloom;
 
-// Check both localStorage (Remember Me) and sessionStorage (standard login)
-const isPersistentLogin = localStorage.getItem("isLoggedIn") === "true";
-const isSessionLogin = sessionStorage.getItem("isLoggedIn") === "true";
-const currentUserStr = localStorage.getItem("currentUser") || sessionStorage.getItem("currentUser");
-const currentUser = currentUserStr ? JSON.parse(currentUserStr) : null;
+const { isLoggedIn, user: currentUser, token: authToken } = getAuthState();
 
-if ((!isPersistentLogin && !isSessionLogin) || !currentUser || (!currentUser.userId && !currentUser.id)) {
+if (!isLoggedIn || !currentUser || (!currentUser.userId && !currentUser.id)) {
     alert("You must be logged in to view this page.");
-    window.location.href = "login.html";
+    window.location.href = "login.html?redirect=" + encodeURIComponent("preview.html");
 }
 
 const activeUserId = (currentUser && (currentUser.userId || currentUser.id)) || "";
@@ -20,71 +26,39 @@ const EXPENSES_KEY = "campaignExpenses_" + activeUserId;
 const DRAFT_TIME_KEY = "draftTime_" + activeUserId;
 const EXPENSE_TIME_KEY = "expenseTime_" + activeUserId;
 
-/*=====================================
-        MOBILE MENU
-=====================================*/
-const menuBtn = document.getElementById("menuBtn");
-const menu = document.getElementById("menu");
-
-if (menuBtn && menu) {
-    menuBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        menu.classList.toggle("show");
-    });
-
-    document.querySelectorAll("#menu a").forEach(link => {
-        link.addEventListener("click", () => menu.classList.remove("show"));
-    });
-
-    document.addEventListener("click", (e) => {
-        if (!menu.contains(e.target) && !menuBtn.contains(e.target)) {
-            menu.classList.remove("show");
-        }
-    });
-}
-
-/*=====================================
-      FLOATING HEARTS
-=====================================*/
-const hearts = document.querySelector(".hearts");
-for (let i = 0; i < 18; i++) {
-    let heart = document.createElement("div");
-    heart.className = "heart";
-    heart.innerHTML = "❤";
-    heart.style.left = Math.random() * 100 + "vw";
-    heart.style.fontSize = (12 + Math.random() * 18) + "px";
-    heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-    heart.style.animationDelay = (Math.random() * 5) + "s";
-    if (hearts) hearts.appendChild(heart);
-}
+initMobileMenu();
+initFloatingHearts(18);
 
 /*=====================================
       LOAD CAMPAIGN & ENFORCE CHAIN
 =====================================*/
-const campaign = JSON.parse(localStorage.getItem(DRAFT_KEY));
-const expenses = JSON.parse(localStorage.getItem(EXPENSES_KEY)) || [];
+const campaign = safeJsonParse(localStorage.getItem(DRAFT_KEY), null);
+const expenses = safeJsonParse(localStorage.getItem(EXPENSES_KEY), []) || [];
 
 if (!campaign || expenses.length === 0) {
-    alert("Access Denied ❌❌");
+    alert("Access Denied ❌ Please complete campaign details and expenses first.");
     window.location.href = "create.html?new=true";
 }
 
 // Populate UI
-document.getElementById("giftName").innerText = campaign.gift || "Unknown Gift";
-document.getElementById("receiver").innerText = campaign.receiver || "Unknown";
-document.getElementById("creator").innerText = campaign.creator || "Unknown";
-document.getElementById("occasion").innerText = campaign.occasion || "Not specified";
-document.getElementById("category").innerText = campaign.category || "Not specified";
-document.getElementById("target").innerText = campaign.target || "0";
-document.getElementById("targetAmount").innerText = campaign.target || "0";
-document.getElementById("date").innerText = campaign.targetDate || "--";
-document.getElementById("story").innerText = campaign.story || "No story provided.";
+if (campaign) {
+    document.getElementById("giftName").innerText = campaign.gift || "Unknown Gift";
+    document.getElementById("receiver").innerText = campaign.receiver || "Unknown";
+    document.getElementById("creator").innerText = campaign.creator || "Unknown";
+    document.getElementById("occasion").innerText = campaign.occasion || "Not specified";
+    document.getElementById("category").innerText = campaign.category || "Not specified";
+    document.getElementById("target").innerText = campaign.target || campaign.targetAmount || "0";
+    document.getElementById("targetAmount").innerText = campaign.target || campaign.targetAmount || "0";
+    document.getElementById("date").innerText = campaign.targetDate || "--";
+    document.getElementById("story").innerText = campaign.story || "No story provided.";
+}
 
-// Load Images
+// Load Images (supports Base64 or Google Drive URL in Edit Mode)
 const giftPreview = document.getElementById("giftPreview");
-if (campaign.giftImageBase64) {
-    giftPreview.src = campaign.giftImageBase64;
-} else {
+const giftSrc = campaign ? (campaign.giftImageBase64 || campaign.giftImageUrl || "") : "";
+if (giftPreview && giftSrc) {
+    giftPreview.src = getDriveImageUrl(giftSrc, 1000, DEFAULT_GIFT_IMAGE);
+} else if (giftPreview) {
     giftPreview.style.display = "none";
 }
 
@@ -92,14 +66,17 @@ const qrPreview = document.getElementById("qrPreview");
 const qrDeletedText = document.getElementById("qrDeletedText");
 const upiIdPreview = document.getElementById("upiIdPreview");
 
-if (campaign.qrImageBase64) {
-    qrPreview.src = campaign.qrImageBase64;
-} else {
+const qrSrc = campaign ? (campaign.qrImageBase64 || campaign.qrImageUrl || "") : "";
+if (qrPreview && qrSrc) {
+    qrPreview.src = getDriveImageUrl(qrSrc, 800, DEFAULT_QR_IMAGE);
+} else if (qrPreview) {
     qrPreview.style.display = "none";
-    if (campaign.upiId) qrDeletedText.style.display = "block";
+    if (campaign && campaign.upiId && qrDeletedText) qrDeletedText.style.display = "block";
 }
 
-upiIdPreview.value = campaign.upiId ? campaign.upiId : "No UPI ID found";
+if (upiIdPreview && campaign) {
+    upiIdPreview.value = campaign.upiId ? campaign.upiId : "No UPI ID found";
+}
 
 /*=====================================
       QR & UPI VERIFICATION LOGIC
@@ -246,9 +223,9 @@ let total = 0;
 expenses.forEach(exp => {
     const row = document.createElement("div");
     row.className = "expense-item";
-    row.innerHTML = `<span>${exp.item}</span><strong>₹${exp.amount}</strong>`;
+    row.innerHTML = `<span>${escapeHtml(exp.item)}</span><strong>₹${Number(exp.amount) || 0}</strong>`;
     table.appendChild(row);
-    total += Number(exp.amount);
+    total += Number(exp.amount) || 0;
 });
 
 document.getElementById("expenseTotal").innerText = total;
@@ -283,33 +260,46 @@ document.getElementById("publishBtn").addEventListener("click", async () => {
         return;
     }
 
+    const isEdit = Boolean(
+        (campaign && campaign.isEdit) ||
+        localStorage.getItem("editingIndex") ||
+        localStorage.getItem("editCampaignId")
+    );
+
     const publishBtn = document.getElementById("publishBtn");
-    publishBtn.innerHTML = "Publishing to Cloud... 🚀";
+    publishBtn.innerHTML = isEdit ? "Updating Campaign... 🚀" : "Publishing to Cloud... 🚀";
     publishBtn.disabled = true;
 
     // Generate ID if missing
     if (!campaign.campaignId) {
         campaign.campaignId = "GBC-" + Date.now().toString().slice(-6);
     }
-    
+
+    const giftPayload = (campaign.giftImageBase64 && String(campaign.giftImageBase64).startsWith("data:image"))
+        ? campaign.giftImageBase64
+        : "";
+    const qrPayload = (campaign.qrImageBase64 && String(campaign.qrImageBase64).startsWith("data:image"))
+        ? campaign.qrImageBase64
+        : "";
+
     // 🔥 STRICT PAYLOAD CONSTRUCTION
     const payloadData = {
         campaignId: campaign.campaignId,
         ownerId: activeUserId,
-        token: currentUser?.token || "",
+        token: authToken || currentUser?.token || "",
         gift: campaign.gift || "",
         receiver: campaign.receiver || "",
         creator: campaign.creator || "",
         occasion: campaign.occasion || "",
         category: campaign.category || "",
-        targetAmount: Number(campaign.target) || 0,
+        targetAmount: Number(campaign.target || campaign.targetAmount) || 0,
         targetDate: campaign.targetDate || "",
         story: campaign.story || "",
-        receiveMessages: campaign.receiveMessages || "yes",
-        giftImageBase64: campaign.giftImageBase64 || "",
-        qrImageBase64: campaign.qrImageBase64 || "",
+        receiveMessages: campaign.receiveMessages === "no" || campaign.receiveMessages === false ? false : true,
+        giftImageBase64: giftPayload,
+        qrImageBase64: qrPayload,
         upiId: campaign.upiId || "",
-        expenses: JSON.stringify(expenses) 
+        expenses: JSON.stringify(expenses)
     };
 
     try {
@@ -317,34 +307,41 @@ document.getElementById("publishBtn").addEventListener("click", async () => {
         const response = await fetch(API_URL, {
             method: "POST",
             headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "createCampaign", data: payloadData })
+            body: JSON.stringify({ action: isEdit ? "updateCampaign" : "createCampaign", data: payloadData })
         });
-        
+
         const result = await response.json();
 
         if (result.status === "Success") {
-            
-            // 2. SAVE LOCALLY FOR DASHBOARD CACHE
-            let allCampaigns = JSON.parse(localStorage.getItem("myCampaigns")) || [];
-            const editingIndex = localStorage.getItem("editingIndex");
-            
-            if (editingIndex !== null) {
-                allCampaigns[parseInt(editingIndex)] = payloadData; 
+            const finalCampaignId = (result.data && result.data.campaignId) || campaign.campaignId;
+            payloadData.campaignId = finalCampaignId;
+            payloadData.giftImageBase64 = campaign.giftImageBase64 || campaign.giftImageUrl || "";
+            payloadData.qrImageBase64 = campaign.qrImageBase64 || campaign.qrImageUrl || "";
+
+            // 2. SAVE LOCALLY FOR DASHBOARD/SUCCESS CACHE
+            let allCampaigns = safeJsonParse(localStorage.getItem("myCampaigns"), []) || [];
+            const existIdx = allCampaigns.findIndex(c => c.campaignId === finalCampaignId);
+            if (existIdx !== -1) {
+                allCampaigns[existIdx] = { ...allCampaigns[existIdx], ...payloadData };
             } else {
-                allCampaigns.push(payloadData); 
+                allCampaigns.push(payloadData);
             }
             localStorage.setItem("myCampaigns", JSON.stringify(allCampaigns));
-            
+            localStorage.setItem("lastPublishedCampaignId", finalCampaignId);
+
             // 3. CLEAN UP ALL USER DRAFTS
             localStorage.removeItem(DRAFT_KEY);
             localStorage.removeItem(EXPENSES_KEY);
             localStorage.removeItem(DRAFT_TIME_KEY);
             localStorage.removeItem(EXPENSE_TIME_KEY);
             localStorage.removeItem("editingIndex");
+            localStorage.removeItem("editCampaignId");
 
-            // 4. TRANSITION TO SUCCESS
-            alert("Campaign Published Successfully ❤️");
-            window.location.href = "success.html?id=" + encodeURIComponent(campaign.campaignId);
+            // 4. TRANSITION TO SUCCESS OR BACK TO CAMPAIGN
+            alert(isEdit ? "Campaign Updated Successfully ❤️" : "Campaign Published Successfully ❤️");
+            window.location.href = isEdit
+                ? ("campaigns.html?id=" + encodeURIComponent(finalCampaignId))
+                : ("success.html?id=" + encodeURIComponent(finalCampaignId));
         } else {
             throw new Error(result.message || "Unknown server error");
         }

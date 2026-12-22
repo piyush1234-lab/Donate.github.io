@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Reset Password | GiftBloom</title>
     <script src="loader.js"></script>
+    <script src="common.js"></script>
     <link rel="stylesheet" href="login.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
@@ -38,116 +39,6 @@
         </div>
     </section>
 
-    <script>
-        /*=====================================
-              FLOATING HEARTS
-        =====================================*/
-        const hearts = document.querySelector(".hearts");
-        if (hearts) {
-            for (let i = 0; i < 18; i++) {
-                let heart = document.createElement("div");
-                heart.className = "heart";
-                heart.innerHTML = "❤";
-                heart.style.left = Math.random() * 100 + "vw";
-                heart.style.fontSize = (12 + Math.random() * 18) + "px";
-                heart.style.animationDuration = (8 + Math.random() * 8) + "s";
-                heart.style.animationDelay = (Math.random() * 5) + "s";
-                hearts.appendChild(heart);
-            }
-        }
-
-        /*=====================================
-              TOKEN VERIFICATION
-        =====================================*/
-        let resetToken = "";
-        const urlParams = new URLSearchParams(window.location.search);
-        const token = urlParams.get('token');
-        resetToken = token;
-
-        if (!token) {
-            alert("Invalid or missing password reset link. Please request a new one.");
-            window.location.href = "login.html";
-        }
-
-        /*=====================================
-              LIVE PASSWORD MATCHING
-        =====================================*/
-        const newPass = document.getElementById("newPass");
-        const confirmPass = document.getElementById("confirmPass");
-        const matchMsg = document.getElementById("matchMsg");
-
-        function checkMatch() {
-            if (!confirmPass || !matchMsg) return;
-            if (confirmPass.value === "") {
-                matchMsg.style.display = "none";
-                return;
-            }
-            matchMsg.style.display = "block";
-            if (newPass.value === confirmPass.value) {
-                matchMsg.innerHTML = "✅ Passwords match";
-                matchMsg.style.color = "#0b8a38"; 
-            } else {
-                matchMsg.innerHTML = "❌ Passwords do not match";
-                matchMsg.style.color = "#d60000"; 
-            }
-        }
-        if (newPass && confirmPass) {
-            newPass.addEventListener("input", checkMatch);
-            confirmPass.addEventListener("input", checkMatch);
-        }
-
-        /*=====================================
-              SUBMIT NEW PASSWORD
-        =====================================*/
-        const formEl = document.getElementById("newPasswordForm");
-        if (formEl) {
-            formEl.addEventListener("submit", async (e) => {
-                e.preventDefault();
-                
-                if (newPass.value !== confirmPass.value) {
-                    alert("Passwords do not match!");
-                    return;
-                }
-                if (newPass.value.length < 6) {
-                    alert("Password must be at least 6 characters.");
-                    return;
-                }
-
-                const saveBtn = document.getElementById("saveBtn");
-                saveBtn.innerHTML = "Saving... ⏳";
-                saveBtn.disabled = true;
-
-                const API_URL = "https://script.google.com/macros/s/AKfycbyspj1ezHNVn6e0AFTDqhPNHJAnclSB9sbVCLeVOfRIla_RpWuBVJr7jViB1zm-RyD-/exec";
-
-                try {
-                    const response = await fetch(API_URL, {
-                        method: "POST",
-                        headers: { "Content-Type": "text/plain;charset=utf-8" },
-                        body: JSON.stringify({ 
-                            action: "updatePassword", 
-                            data: { token: resetToken, newPassword: newPass.value } 
-                        })
-                    });
-
-                    const result = await response.json();
-
-                    if (result.status === "Success") {
-                        alert("✅ " + (result.message || "Password updated successfully!") + " You can now login.");
-                        window.location.href = "login.html";
-                    } else {
-                        alert("❌ " + (result.message || "Failed to update password."));
-                        saveBtn.innerHTML = "Save New Password";
-                        saveBtn.disabled = false;
-                    }
-                } catch (error) {
-                    alert("❌ Something went wrong. Please try again or request a new reset link.");
-                    console.error("Reset password error:", error);
-                    saveBtn.innerHTML = "Save New Password";
-                    saveBtn.disabled = false;
-                }
-            });
-        }
-    </script>
-    
+    <script src="reset.js"></script>
 </body>
 </html>

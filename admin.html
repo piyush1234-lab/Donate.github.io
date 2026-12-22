@@ -8,6 +8,7 @@
 
 <title>GiftBloom Admin</title>
 <script src="loader.js"></script>
+<script src="common.js"></script>
 <link rel="stylesheet" href="admin.css">
 
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -1022,6 +1023,10 @@ data-target="adminPhone">
             <option>English</option>
             <option>Hindi</option>
         </select>
+        <label style="margin-top:8px;"><input type="checkbox" id="allowSignupToggle" checked> Allow New User Registrations</label>
+        <label><input type="checkbox" id="allowDonationToggle" checked> Allow Public Donations</label>
+        <label style="margin-top:8px;">Maintenance Message</label>
+        <input type="text" id="maintenanceMessageInput" placeholder="We are upgrading GiftBloom to make gifting even better. Please check back shortly!" style="width:100%;padding:10px;border-radius:10px;border:1px solid #ddd;margin-bottom:10px;">
         <button id="saveSystemSettings">💾 Save System Settings</button>
     </div>
     <hr>

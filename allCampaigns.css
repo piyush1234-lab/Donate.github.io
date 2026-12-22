@@ -20,17 +20,6 @@ body {
     padding: 100px 20px 40px; /* 🌟 Replaces body padding & safely clears the header */
 }
 
-body {
-font-family: 'Poppins',sans-serif;
-background: #FFF7FB;
-padding: 20px;
-}
-.manage-section { 
-    max-width: 1000px; 
-    margin: auto; 
-    padding-top: 120px; /* 🌟 Pushes everything safely below the floating navbar */
-}
-
 .title {
 text-align: center;
 margin-bottom: 30px;
@@ -189,36 +178,6 @@ header {
 /* Hidden by default on Desktop */
 .menu-btn { display: none; font-size: 30px; cursor: pointer; }
 
-/*=================================
-        MOBILE MENU LOGIC
-==================================*/
-@media(max-width: 850px){
-    .menu-btn {
-        display: block; /* Show button on mobile */
-        color: #ff4d8d;
-    }
-    .navbar { padding: 15px 20px; }
-    
-    .navbar ul {
-        position: absolute;
-        top: 85px;
-        left: 15px;
-        right: 15px;
-        display: none; /* Hidden by default */
-        flex-direction: column;
-        background: rgba(255,255,255,.95);
-        backdrop-filter: blur(18px);
-        border-radius: 20px;
-        padding: 20px;
-        box-shadow: 0 15px 40px rgba(0,0,0,.1);
-        gap: 20px;
-    }
-
-    /* This class is added by JavaScript to open the menu! */
-    .navbar ul.show {
-        display: flex; 
-    }
-}
 /*=================================
         MOBILE MENU LOGIC
 ==================================*/
